@@ -5,11 +5,12 @@
 
 PRAGMA foreign_keys = ON;
 
--- 1. TABLA MAESTRA DE USUARIOS (RBAC)
+-- 1. TABLA MAESTRA DE USUARIOS (RBAC + AUTENTICACIÓN CON CONTRASEÑA PBKDF2)
 CREATE TABLE IF NOT EXISTS usuarios (
     id TEXT PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
     nombre TEXT NOT NULL,
+    password_hash TEXT,
     avatar_url TEXT,
     rol TEXT NOT NULL CHECK(rol IN ('COACH', 'ALUMNO')),
     google_sub TEXT UNIQUE,
@@ -38,10 +39,13 @@ CREATE INDEX IF NOT EXISTS idx_coaches_codigo_invitacion ON coaches(codigo_invit
 CREATE TABLE IF NOT EXISTS atletas (
     id_usuario TEXT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
     id_coach TEXT REFERENCES coaches(id_usuario) ON DELETE SET NULL,
+    club TEXT,
     genero TEXT NOT NULL CHECK(genero IN ('M', 'F', 'OTRO')),
     fecha_nacimiento TEXT,
     deporte TEXT NOT NULL,
     posicion TEXT,
+    nivel_rendimiento TEXT DEFAULT 'Competitivo',
+    dias_semana INTEGER DEFAULT 4,
     peso_kg REAL,
     altura_cm REAL,
     monitoreo_ciclo_activo INTEGER NOT NULL DEFAULT 0,
