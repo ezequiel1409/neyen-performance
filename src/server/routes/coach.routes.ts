@@ -6,6 +6,12 @@
 import { Hono } from 'hono';
 import { Env, Variables } from '../types';
 import { authMiddleware, requireRole } from '../middleware/authMiddleware';
+import {
+  generarContrasenaTemporal,
+  hashPassword,
+  validarPoliticaContrasena,
+} from '../security/password';
+import { esEmailValido, normalizarEmail } from '../security/sessionHelper';
 
 export const coachRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -187,44 +193,103 @@ coachRoutes.get('/athletes/:id', async (c) => {
 
 /**
  * POST /api/coach/athletes
- * Da de alta un nuevo atleta asignado a este coach
+ * Da de alta un nuevo atleta asignado a este coach con contraseña inicial hasheada
  */
 coachRoutes.post('/athletes', async (c) => {
   const coach = c.get('user');
-  const body = await c.req.json().catch(() => ({}));
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const db = c.env.DB;
 
-  const { nombre, email, deporte = 'fuerza', genero = 'M', pesoKg = 70, alturaCm = 175 } = body;
+  const nombre = typeof body.nombre === 'string' ? body.nombre.trim() : '';
+  const email = normalizarEmail(body.email);
+  const deporte = typeof body.deporte === 'string' && body.deporte.trim() ? body.deporte.trim() : 'Fuerza';
+  const genero = body.genero === 'F' || body.genero === 'M' ? body.genero : 'M';
+  const club = typeof body.club === 'string' ? body.club.trim() || null : null;
+  const nivel = typeof body.nivel === 'string' ? body.nivel.trim() : 'Competitivo';
+  const pesoKg = Number(body.pesoKg ?? 70);
+  const alturaCm = Number(body.alturaCm ?? 175);
+  const fum = genero === 'F' && typeof body.fum === 'string' ? body.fum || null : null;
+  const duracionCiclo = Number(body.duracionCiclo ?? 28);
+  const passwordProvista = typeof body.passwordInicial === 'string' ? body.passwordInicial.trim() : '';
 
-  if (!nombre || !email) {
-    return c.json({ error: 'Nombre y correo electrónico son requeridos' }, 400);
+  if (nombre.length < 3 || !esEmailValido(email)) {
+    return c.json(
+      { error: 'Datos inválidos', mensaje: 'Nombre completo y correo electrónico válido son requeridos.' },
+      400
+    );
+  }
+
+  let passwordFinal = passwordProvista;
+  let passwordGeneradaAutomaticamente = false;
+  if (passwordFinal) {
+    const errorClave = validarPoliticaContrasena(passwordFinal);
+    if (errorClave) {
+      return c.json({ error: 'Contraseña inicial inválida', mensaje: errorClave }, 400);
+    }
+  } else {
+    passwordFinal = generarContrasenaTemporal();
+    passwordGeneradaAutomaticamente = true;
+  }
+
+  const existente = await db
+    .prepare('SELECT id FROM usuarios WHERE lower(email) = ?')
+    .bind(email)
+    .first<{ id: string }>();
+
+  if (existente) {
+    return c.json(
+      { error: 'Correo duplicado', mensaje: 'Ya existe una cuenta registrada con ese correo electrónico.' },
+      409
+    );
   }
 
   const nuevoId = `usr_atl_${crypto.randomUUID().substring(0, 8)}`;
+  const passwordHash = await hashPassword(passwordFinal);
 
-  // Crear usuario y perfil atleta
   await db
-    .prepare('INSERT INTO usuarios (id, email, nombre, rol, perfil_completado) VALUES (?, ?, ?, ?, 1)')
-    .bind(nuevoId, email.toLowerCase().trim(), nombre.trim(), 'ALUMNO')
+    .prepare(
+      'INSERT INTO usuarios (id, email, nombre, password_hash, rol, perfil_completado) VALUES (?, ?, ?, ?, ?, 1)'
+    )
+    .bind(nuevoId, email, nombre, passwordHash, 'ALUMNO')
     .run();
 
   await db
     .prepare(
-      'INSERT INTO atletas (id_usuario, id_coach, genero, deporte, peso_kg, altura_cm) VALUES (?, ?, ?, ?, ?, ?)'
+      `INSERT INTO atletas
+        (id_usuario, id_coach, club, genero, deporte, nivel_rendimiento, peso_kg, altura_cm, monitoreo_ciclo_activo, fum, duracion_ciclo_dias)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(nuevoId, coach.id, genero, deporte, parseFloat(pesoKg), parseFloat(alturaCm))
+    .bind(
+      nuevoId,
+      coach.id,
+      club,
+      genero,
+      deporte,
+      nivel,
+      Number.isFinite(pesoKg) ? pesoKg : 70,
+      Number.isFinite(alturaCm) ? alturaCm : 175,
+      genero === 'F' ? 1 : 0,
+      fum,
+      Number.isFinite(duracionCiclo) ? duracionCiclo : 28
+    )
     .run();
 
-  return c.json({
-    success: true,
-    atleta: {
-      id: nuevoId,
-      nombre,
-      email,
-      deporte,
+  return c.json(
+    {
+      success: true,
+      atleta: {
+        id: nuevoId,
+        nombre,
+        email,
+        deporte,
+        club,
+      },
+      passwordInicial: passwordFinal,
+      passwordGeneradaAutomaticamente,
+      mensaje: 'Atleta registrado con acceso autenticado en tu plantilla.',
     },
-    mensaje: 'Atleta registrado exitosamente en su plantilla',
-  });
+    201
+  );
 });
 
 /**

@@ -22,11 +22,24 @@ app.use('*', async (c, next) => {
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
 });
 
-// 2. CORS seguro para desarrollo y producción
+// 2. CORS seguro para desarrollo, Cloudflare Workers, GitHub Pages y Android Capacitor
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^https?:\/\/localhost(?::\d+)?$/i,
+  /^https?:\/\/127\.0\.0\.1(?::\d+)?$/i,
+  /^capacitor:\/\/localhost$/i,
+  /^https:\/\/[a-z0-9-]+\.workers\.dev$/i,
+  /^https:\/\/[a-z0-9-]+\.github\.io$/i,
+];
+
+function isAllowedOrigin(origin: string | undefined): string {
+  if (!origin) return '';
+  return ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin)) ? origin : '';
+}
+
 app.use(
   '/api/*',
   cors({
-    origin: (origin) => origin || '*',
+    origin: (origin) => isAllowedOrigin(origin),
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization'],
     credentials: true,

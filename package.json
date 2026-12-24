@@ -5,9 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:api": "wrangler dev --port 8787",
     "build": "tsc -b && vite build",
     "lint": "oxlint src",
-    "test": "node --test src/utils/trainingMath.test.ts",
+    "test": "node --test src/utils/trainingMath.test.ts src/server/security/password.test.ts",
+    "db:init:local": "wrangler d1 execute neyen-performance-db --local --file=src/infrastructure/db/schema.sql && wrangler d1 execute neyen-performance-db --local --file=src/infrastructure/db/seed.sql",
+    "db:migrate:remote": "wrangler d1 execute neyen-performance-db --remote --file=src/infrastructure/db/migrations/001_password_auth.sql && wrangler d1 execute neyen-performance-db --remote --file=src/infrastructure/db/seed.sql",
+    "deploy:worker": "npm run build && wrangler deploy",
     "android:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android",
     "preview": "vite preview"

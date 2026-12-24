@@ -1,318 +1,250 @@
 // =====================================================================
-// NEYIMA ATHLETIC - RUTAS DE AUTENTICACIÓN SEGURA Y GOOGLE OAUTH
+// NEYIMA ATHLETIC - RUTAS CORE DE AUTENTICACIÓN (LOGIN, REGISTRO, SESIÓN)
 // =====================================================================
 
 import { Hono } from 'hono';
-import { Env, Variables, UsuarioAutenticado } from '../types';
+import type { Env, RolUsuario, UsuarioAutenticado, UsuarioDbRow, Variables } from '../types';
 import { createSessionToken } from '../security/jwt';
-import { verifyGoogleIdToken } from '../security/googleAuth';
+import {
+  hashPassword,
+  validarPoliticaContrasena,
+  verifyPassword,
+} from '../security/password';
+import {
+  cargarPerfilExtendido,
+  clearSessionCookie,
+  esEmailValido,
+  mapearUsuarioDesdeDb,
+  normalizarEmail,
+  setSessionCookie,
+} from '../security/sessionHelper';
 import { authMiddleware } from '../middleware/authMiddleware';
+import { authProfileRoutes } from './authProfile.routes';
 
 export const authRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 /**
- * Helper para configurar la cookie segura HttpOnly
+ * POST /api/auth/login
+ * Autenticación real con correo electrónico y contraseña PBKDF2-SHA256.
+ * Resuelve automáticamente el rol (COACH o ALUMNO) desde la cuenta autenticada.
  */
-function setSessionCookie(c: any, token: string) {
-  const isProd = c.env.ENVIRONMENT === 'production' || !c.req.url.includes('localhost');
-  const cookieOptions = [
-    `neyima_session=${token}`,
-    'HttpOnly',
-    'Path=/',
-    'Max-Age=604800', // 7 días
-    'SameSite=Lax',
-    isProd ? 'Secure' : '',
-  ]
-    .filter(Boolean)
-    .join('; ');
+authRoutes.post('/login', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const email = normalizarEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
 
-  c.header('Set-Cookie', cookieOptions);
-}
-
-/**
- * POST /api/auth/google
- * Autenticación federada con Google OAuth 2.0 (Google ID Token)
- */
-authRoutes.post('/google', async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const { idToken, rolDeseado = 'ALUMNO', codigoInvitacion } = body;
-
-  if (!idToken) {
-    return c.json({ error: 'Parámetro idToken requerido' }, 400);
-  }
-
-  // 1. Validar el token contra Google
-  const googleUser = await verifyGoogleIdToken(idToken, c.env.GOOGLE_CLIENT_ID);
-  if (!googleUser) {
+  if (!esEmailValido(email) || !password) {
     return c.json(
       {
-        error: 'Token de Google inválido o expirado',
-        mensaje: 'No fue posible verificar su identidad con Google.',
+        error: 'Credenciales incompletas',
+        mensaje: 'Ingresá tu correo electrónico y contraseña para continuar.',
+      },
+      400
+    );
+  }
+
+  const db = c.env.DB;
+  const dbUser = await db
+    .prepare('SELECT * FROM usuarios WHERE lower(email) = ?')
+    .bind(email)
+    .first<UsuarioDbRow>();
+
+  if (!dbUser) {
+    return c.json(
+      {
+        error: 'Credenciales inválidas',
+        mensaje: 'Correo o contraseña incorrectos.',
       },
       401
     );
   }
 
-  const db = c.env.DB;
-
-  // 2. Buscar si el usuario ya existe por google_sub o email
-  const usuarioExistente = await db
-    .prepare('SELECT * FROM usuarios WHERE google_sub = ? OR email = ?')
-    .bind(googleUser.googleSub, googleUser.email)
-    .first<any>();
-
-  let user: UsuarioAutenticado;
-
-  if (usuarioExistente) {
-    // Si no tenía registrado el google_sub, asociarlo
-    if (!usuarioExistente.google_sub) {
-      await db
-        .prepare('UPDATE usuarios SET google_sub = ?, actualizado_en = CURRENT_TIMESTAMP WHERE id = ?')
-        .bind(googleUser.googleSub, usuarioExistente.id)
-        .run();
-    }
-
-    user = {
-      id: usuarioExistente.id,
-      email: usuarioExistente.email,
-      nombre: usuarioExistente.nombre,
-      rol: usuarioExistente.rol,
-      avatarUrl: usuarioExistente.avatar_url || googleUser.picture,
-      perfilCompletado: Boolean(usuarioExistente.perfil_completado),
-    };
-  } else {
-    // Nuevo usuario: Alta atómica respetando el rol
-    const nuevoId = `usr_${crypto.randomUUID().substring(0, 12)}`;
-    const rolFinal = rolDeseado === 'COACH' ? 'COACH' : 'ALUMNO';
-
-    await db
-      .prepare(
-        'INSERT INTO usuarios (id, email, nombre, avatar_url, rol, google_sub, perfil_completado) VALUES (?, ?, ?, ?, ?, ?, 0)'
-      )
-      .bind(nuevoId, googleUser.email, googleUser.name, googleUser.picture || null, rolFinal, googleUser.googleSub)
-      .run();
-
-    if (rolFinal === 'COACH') {
-      const codigoCoach = `COACH-NEYIMA-${Math.floor(1000 + Math.random() * 9000)}`;
-      await db
-        .prepare('INSERT INTO coaches (id_usuario, codigo_invitacion) VALUES (?, ?)')
-        .bind(nuevoId, codigoCoach)
-        .run();
-    } else {
-      let idCoachAsociado: string | null = null;
-      if (codigoInvitacion) {
-        const coachEncontrado = await db
-          .prepare('SELECT id_usuario FROM coaches WHERE codigo_invitacion = ?')
-          .bind(codigoInvitacion.trim().toUpperCase())
-          .first<{ id_usuario: string }>();
-
-        if (coachEncontrado) {
-          idCoachAsociado = coachEncontrado.id_usuario;
-        }
-      }
-
-      await db
-        .prepare('INSERT INTO atletas (id_usuario, id_coach, genero, deporte) VALUES (?, ?, ?, ?)')
-        .bind(nuevoId, idCoachAsociado, 'OTRO', 'General')
-        .run();
-    }
-
-    user = {
-      id: nuevoId,
-      email: googleUser.email,
-      nombre: googleUser.name,
-      rol: rolFinal,
-      avatarUrl: googleUser.picture || null,
-      perfilCompletado: false,
-    };
+  if (!dbUser.password_hash) {
+    return c.json(
+      {
+        error: 'Acceso sin contraseña configurada',
+        mensaje: 'Esta cuenta no tiene contraseña configurada. Ingresá con Google o pedí un restablecimiento a tu coach.',
+      },
+      401
+    );
   }
 
-  // 3. Emitir token firmado de sesión
+  const esValida = await verifyPassword(password, dbUser.password_hash);
+  if (!esValida) {
+    return c.json(
+      {
+        error: 'Credenciales inválidas',
+        mensaje: 'Correo o contraseña incorrectos.',
+      },
+      401
+    );
+  }
+
+  const user = mapearUsuarioDesdeDb(dbUser);
+  const perfil = await cargarPerfilExtendido(db, user);
   const token = await createSessionToken(user, c.env.JWT_SECRET);
   setSessionCookie(c, token);
 
   return c.json({
     token,
     user,
-    mensaje: 'Autenticación exitosa',
+    ...perfil,
+    mensaje: 'Sesión iniciada correctamente',
   });
 });
 
 /**
- * POST /api/auth/demo-login
- * Permite conmutar instantáneamente entre el coach demo y la atleta demo
+ * POST /api/auth/register
+ * Registro libre de cuenta (Coach o Atleta con código de invitación opcional).
  */
-authRoutes.post('/demo-login', async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const rol = body.rol === 'COACH' ? 'COACH' : 'ALUMNO';
-  const targetId = rol === 'COACH' ? 'usr_coach_demo' : 'usr_atleta_demo';
+authRoutes.post('/register', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const nombre = typeof body.nombre === 'string' ? body.nombre.trim() : '';
+  const email = normalizarEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  const rol: RolUsuario = body.rol === 'COACH' ? 'COACH' : 'ALUMNO';
+  const codigoInvitacion =
+    typeof body.codigoInvitacion === 'string' ? body.codigoInvitacion.trim().toUpperCase() : '';
+
+  if (nombre.length < 3) {
+    return c.json(
+      { error: 'Nombre inválido', mensaje: 'Ingresá tu nombre y apellido (mínimo 3 caracteres).' },
+      400
+    );
+  }
+
+  if (!esEmailValido(email)) {
+    return c.json(
+      { error: 'Correo inválido', mensaje: 'Ingresá un correo electrónico válido.' },
+      400
+    );
+  }
+
+  const errorClave = validarPoliticaContrasena(password);
+  if (errorClave) {
+    return c.json({ error: 'Contraseña débil', mensaje: errorClave }, 400);
+  }
 
   const db = c.env.DB;
-  const dbUser = await db
-    .prepare('SELECT * FROM usuarios WHERE id = ?')
-    .bind(targetId)
-    .first<any>();
+  const existente = await db
+    .prepare('SELECT id FROM usuarios WHERE lower(email) = ?')
+    .bind(email)
+    .first<{ id: string }>();
 
-  if (!dbUser) {
-    return c.json({ error: 'Usuario demo no encontrado en base de datos' }, 404);
+  if (existente) {
+    return c.json(
+      {
+        error: 'Correo ya registrado',
+        mensaje: 'Ya existe una cuenta registrada con ese correo electrónico. Iniciá sesión con tu clave.',
+      },
+      409
+    );
+  }
+
+  let idCoachAsociado: string | null = null;
+  if (rol === 'ALUMNO' && codigoInvitacion) {
+    const coachEncontrado = await db
+      .prepare('SELECT id_usuario FROM coaches WHERE upper(codigo_invitacion) = ?')
+      .bind(codigoInvitacion)
+      .first<{ id_usuario: string }>();
+
+    if (!coachEncontrado) {
+      return c.json(
+        {
+          error: 'Código de coach inválido',
+          mensaje: 'No encontramos un preparador físico con ese código de invitación. Verificalo con tu coach o dejalo vacío.',
+        },
+        400
+      );
+    }
+    idCoachAsociado = coachEncontrado.id_usuario;
+  }
+
+  const nuevoId = `usr_${crypto.randomUUID().substring(0, 12)}`;
+  const passwordHash = await hashPassword(password);
+
+  await db
+    .prepare(
+      'INSERT INTO usuarios (id, email, nombre, password_hash, rol, perfil_completado) VALUES (?, ?, ?, ?, ?, 0)'
+    )
+    .bind(nuevoId, email, nombre, passwordHash, rol)
+    .run();
+
+  if (rol === 'COACH') {
+    const codigoCoach = `COACH-NEYIMA-${Math.floor(1000 + Math.random() * 9000)}`;
+    await db
+      .prepare('INSERT INTO coaches (id_usuario, codigo_invitacion) VALUES (?, ?)')
+      .bind(nuevoId, codigoCoach)
+      .run();
+  } else {
+    await db
+      .prepare('INSERT INTO atletas (id_usuario, id_coach, genero, deporte) VALUES (?, ?, ?, ?)')
+      .bind(nuevoId, idCoachAsociado, 'OTRO', 'General')
+      .run();
   }
 
   const user: UsuarioAutenticado = {
-    id: dbUser.id,
-    email: dbUser.email,
-    nombre: dbUser.nombre,
-    rol: dbUser.rol,
-    avatarUrl: dbUser.avatar_url,
-    perfilCompletado: Boolean(dbUser.perfil_completado),
+    id: nuevoId,
+    email,
+    nombre,
+    rol,
+    avatarUrl: null,
+    perfilCompletado: false,
   };
 
+  const perfil = await cargarPerfilExtendido(db, user);
   const token = await createSessionToken(user, c.env.JWT_SECRET);
   setSessionCookie(c, token);
 
-  return c.json({
-    token,
-    user,
-    mensaje: `Sesión demo iniciada como ${user.rol}`,
-  });
+  return c.json(
+    {
+      token,
+      user,
+      ...perfil,
+      mensaje: 'Cuenta creada exitosamente',
+    },
+    201
+  );
 });
 
 /**
  * GET /api/auth/me
- * Retorna la información del usuario autenticado y su perfil extendido
+ * Valida la sesión activa contra D1 y devuelve el perfil completo.
  */
 authRoutes.get('/me', authMiddleware, async (c) => {
-  const currentUser = c.get('user');
+  const tokenUser = c.get('user');
   const db = c.env.DB;
 
-  if (currentUser.rol === 'COACH') {
-    const coachData = await db
-      .prepare('SELECT institucion, especialidad, biografia, codigo_invitacion FROM coaches WHERE id_usuario = ?')
-      .bind(currentUser.id)
-      .first<any>();
+  const dbUser = await db
+    .prepare('SELECT * FROM usuarios WHERE id = ?')
+    .bind(tokenUser.id)
+    .first<UsuarioDbRow>();
 
-    return c.json({
-      user: currentUser,
-      coach: coachData,
-    });
-  } else {
-    const atletaData = await db
-      .prepare(
-        'SELECT id_coach, genero, fecha_nacimiento, deporte, posicion, peso_kg, altura_cm, monitoreo_ciclo_activo, fum, duracion_ciclo_dias, compartir_ciclo_coach FROM atletas WHERE id_usuario = ?'
-      )
-      .bind(currentUser.id)
-      .first<any>();
-
-    return c.json({
-      user: currentUser,
-      atleta: atletaData,
-    });
-  }
-});
-
-/**
- * POST /api/auth/onboarding
- * Completa el perfil del usuario tras el registro inicial
- */
-authRoutes.post('/onboarding', authMiddleware, async (c) => {
-  const currentUser = c.get('user');
-  const body = await c.req.json().catch(() => ({}));
-  const db = c.env.DB;
-
-  if (currentUser.rol === 'COACH') {
-    const { institucion, especialidad, biografia } = body;
-    await db
-      .prepare(
-        'UPDATE coaches SET institucion = ?, especialidad = ?, biografia = ?, actualizado_en = CURRENT_TIMESTAMP WHERE id_usuario = ?'
-      )
-      .bind(institucion || null, especialidad || null, biografia || null, currentUser.id)
-      .run();
-  } else {
-    const {
-      genero = 'OTRO',
-      fechaNacimiento,
-      deporte = 'fuerza',
-      posicion,
-      pesoKg,
-      alturaCm,
-      monitorearCiclo = false,
-      fum,
-      duracionCiclo = 28,
-      compartirCiclo = true,
-      codigoCoach,
-    } = body;
-
-    let idCoach: string | null = null;
-    if (codigoCoach) {
-      const coach = await db
-        .prepare('SELECT id_usuario FROM coaches WHERE codigo_invitacion = ?')
-        .bind(codigoCoach.trim().toUpperCase())
-        .first<{ id_usuario: string }>();
-
-      if (coach) {
-        idCoach = coach.id_usuario;
-      }
-    }
-
-    await db
-      .prepare(
-        `UPDATE atletas SET 
-          genero = ?, 
-          fecha_nacimiento = ?, 
-          deporte = ?, 
-          posicion = ?, 
-          peso_kg = ?, 
-          altura_cm = ?, 
-          monitoreo_ciclo_activo = ?, 
-          fum = ?, 
-          duracion_ciclo_dias = ?, 
-          compartir_ciclo_coach = ?, 
-          id_coach = COALESCE(?, id_coach),
-          actualizado_en = CURRENT_TIMESTAMP 
-        WHERE id_usuario = ?`
-      )
-      .bind(
-        genero,
-        fechaNacimiento || null,
-        deporte,
-        posicion || null,
-        pesoKg ? parseFloat(pesoKg) : null,
-        alturaCm ? parseFloat(alturaCm) : null,
-        monitorearCiclo ? 1 : 0,
-        fum || null,
-        duracionCiclo ? parseInt(duracionCiclo, 10) : 28,
-        compartirCiclo ? 1 : 0,
-        idCoach,
-        currentUser.id
-      )
-      .run();
+  if (!dbUser) {
+    clearSessionCookie(c);
+    return c.json(
+      { error: 'Sesión inválida', mensaje: 'La cuenta ya no se encuentra activa.' },
+      401
+    );
   }
 
-  // Marcar perfil completado en la tabla de usuarios
-  await db
-    .prepare('UPDATE usuarios SET perfil_completado = 1, actualizado_en = CURRENT_TIMESTAMP WHERE id = ?')
-    .bind(currentUser.id)
-    .run();
-
-  const updatedUser: UsuarioAutenticado = {
-    ...currentUser,
-    perfilCompletado: true,
-  };
-
-  const newToken = await createSessionToken(updatedUser, c.env.JWT_SECRET);
-  setSessionCookie(c, newToken);
+  const user = mapearUsuarioDesdeDb(dbUser);
+  const perfil = await cargarPerfilExtendido(db, user);
 
   return c.json({
-    token: newToken,
-    user: updatedUser,
-    mensaje: 'Perfil configurado exitosamente',
+    user,
+    ...perfil,
   });
 });
 
 /**
  * POST /api/auth/logout
- * Cierre seguro de sesión invalidando la cookie
+ * Cierre seguro de sesión invalidando la cookie HttpOnly.
  */
 authRoutes.post('/logout', (c) => {
-  c.header('Set-Cookie', 'neyima_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
+  clearSessionCookie(c);
   return c.json({ success: true, mensaje: 'Sesión finalizada correctamente' });
 });
+
+// Rutas secundarias: /google, /onboarding y /change-password
+authRoutes.route('/', authProfileRoutes);

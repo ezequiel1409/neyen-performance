@@ -4,6 +4,8 @@
 // =====================================================================
 
 const PROD_API_URL = 'https://neyen-performance.facuezedrive.workers.dev/api';
+const BEARER_STORAGE_KEY = 'neyima_native_bearer';
+const LEGACY_TOKEN_KEY = 'neyima_auth_token';
 
 /**
  * Detecta si la app corre dentro de un contenedor nativo Android (Capacitor / WebView)
@@ -18,11 +20,29 @@ export function isNativeAndroidOrCapacitor(): boolean {
   return isCapacitorProtocol || isLocalWebView || hasCapacitorGlobal;
 }
 
+function isStaticGithubPages(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.hostname.endsWith('.github.io');
+}
+
 function getApiBase(): string {
   const envUrl = import.meta.env?.VITE_API_BASE_URL as string | undefined;
-  if (envUrl) return envUrl;
-  if (isNativeAndroidOrCapacitor()) return PROD_API_URL;
+  if (envUrl) return envUrl.replace(/\/$/, '');
+  if (isNativeAndroidOrCapacitor() || isStaticGithubPages()) return PROD_API_URL;
   return '/api';
+}
+
+function isCrossOriginApi(): boolean {
+  if (typeof window === 'undefined') return false;
+  const base = getApiBase();
+  if (!base.startsWith('http://') && !base.startsWith('https://')) {
+    return false;
+  }
+  try {
+    return new URL(base).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
 }
 
 export interface ApiUserDTO {
@@ -34,29 +54,100 @@ export interface ApiUserDTO {
   perfilCompletado: boolean;
 }
 
-function getStoredToken(): string | null {
+export interface ApiCoachProfileDTO {
+  institucion: string | null;
+  especialidad: string | null;
+  biografia: string | null;
+  codigoInvitacion: string;
+}
+
+export interface ApiAthleteProfileDTO {
+  idCoach: string | null;
+  club: string | null;
+  genero: 'M' | 'F' | 'OTRO';
+  fechaNacimiento: string | null;
+  deporte: string;
+  posicion: string | null;
+  nivelRendimiento: string | null;
+  diasSemana: number;
+  pesoKg: number | null;
+  alturaCm: number | null;
+  monitoreoCicloActivo: boolean;
+  fum: string | null;
+  duracionCicloDias: number;
+  compartirCicloCoach: boolean;
+}
+
+export interface AuthSessionPayload {
+  token?: string;
+  user: ApiUserDTO;
+  coach?: ApiCoachProfileDTO | null;
+  atleta?: ApiAthleteProfileDTO | null;
+  mensaje?: string;
+}
+
+export interface CreateAthleteResponse {
+  success: boolean;
+  atleta: {
+    id: string;
+    nombre: string;
+    email: string;
+    deporte: string;
+    club?: string | null;
+  };
+  passwordInicial: string;
+  passwordGeneradaAutomaticamente: boolean;
+  mensaje: string;
+}
+
+function purgeLegacyLocalToken(): void {
   try {
-    return localStorage.getItem('neyima_auth_token');
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function getBearerToken(): string | null {
+  purgeLegacyLocalToken();
+  if (!isCrossOriginApi() && !isNativeAndroidOrCapacitor()) {
+    // En web same-origin la sesión se gestiona exclusivamente con cookie HttpOnly
+    return null;
+  }
+  try {
+    const store = isNativeAndroidOrCapacitor() ? localStorage : sessionStorage;
+    return store.getItem(BEARER_STORAGE_KEY);
   } catch {
     return null;
   }
 }
 
-export function setStoredToken(token: string | null): void {
+export function setBearerToken(token: string | null): void {
+  purgeLegacyLocalToken();
+  const useCrossOriginToken = isCrossOriginApi() || isNativeAndroidOrCapacitor();
   try {
-    if (token) {
-      localStorage.setItem('neyima_auth_token', token);
-    } else {
-      localStorage.removeItem('neyima_auth_token');
+    if (!useCrossOriginToken) {
+      localStorage.removeItem(BEARER_STORAGE_KEY);
+      sessionStorage.removeItem(BEARER_STORAGE_KEY);
+      return;
     }
-  } catch {}
+    const store = isNativeAndroidOrCapacitor() ? localStorage : sessionStorage;
+    if (token) {
+      store.setItem(BEARER_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(BEARER_STORAGE_KEY);
+      sessionStorage.removeItem(BEARER_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
 }
 
 async function request<T>(
   endpoint: string,
   options: RequestInit = {}
-): Promise<{ data?: T; error?: string }> {
-  const token = getStoredToken();
+): Promise<{ data?: T; error?: string; status?: number }> {
+  const token = getBearerToken();
   const headers = new Headers(options.headers || {});
 
   headers.set('Content-Type', 'application/json');
@@ -68,71 +159,102 @@ async function request<T>(
     const res = await fetch(`${getApiBase()}${endpoint}`, {
       ...options,
       headers,
-      credentials: 'include', // Para enviar cookies HttpOnly en web
+      credentials: 'include',
     });
 
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const contentType = res.headers.get('content-type') || '';
+    const json = contentType.includes('application/json')
+      ? ((await res.json().catch(() => ({}))) as Record<string, unknown>)
+      : {};
 
     if (!res.ok) {
+      if (res.status === 401) {
+        setBearerToken(null);
+      }
       const errorMsg =
         (typeof json.mensaje === 'string' && json.mensaje) ||
         (typeof json.error === 'string' && json.error) ||
-        `Error HTTP ${res.status}`;
-      return { error: errorMsg };
+        (res.status === 404 || res.status >= 502
+          ? 'No pudimos conectar con el servidor de autenticación. Verificá tu conexión o levantá el servidor API (npm run dev:api).'
+          : `Error HTTP ${res.status}`);
+      return { error: errorMsg, status: res.status };
     }
 
-    return { data: json as T };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Error de conexión de red';
-    return { error: message };
+    return { data: json as T, status: res.status };
+  } catch {
+    return {
+      error:
+        'Sin conexión con el servidor NEYIMA. Verificá tu red o iniciá la API local con npm run dev:api.',
+      status: 0,
+    };
   }
 }
 
 export const api = {
-  // Auth
-  async loginWithGoogle(idToken: string, rolDeseado?: 'COACH' | 'ALUMNO', codigoInvitacion?: string) {
-    const res = await request<{ token: string; user: ApiUserDTO }>('/auth/google', {
+  // Autenticación real
+  async login(email: string, password: string) {
+    const res = await request<AuthSessionPayload>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ idToken, rolDeseado, codigoInvitacion }),
+      body: JSON.stringify({ email, password }),
     });
     if (res.data?.token) {
-      setStoredToken(res.data.token);
+      setBearerToken(res.data.token);
     }
     return res;
   },
 
-  async demoLogin(rol: 'COACH' | 'ALUMNO') {
-    const res = await request<{ token: string; user: ApiUserDTO }>('/auth/demo-login', {
+  async register(datos: {
+    nombre: string;
+    email: string;
+    password: string;
+    rol: 'COACH' | 'ALUMNO';
+    codigoInvitacion?: string;
+  }) {
+    const res = await request<AuthSessionPayload>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ rol }),
+      body: JSON.stringify(datos),
     });
     if (res.data?.token) {
-      setStoredToken(res.data.token);
+      setBearerToken(res.data.token);
+    }
+    return res;
+  },
+
+  async loginWithGoogle(idToken: string, rolDeseado?: 'COACH' | 'ALUMNO', codigoInvitacion?: string) {
+    const res = await request<AuthSessionPayload>('/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ idToken, rolDeseado, codigoInvitacion }),
+    });
+    if (res.data?.token) {
+      setBearerToken(res.data.token);
     }
     return res;
   },
 
   async getMe() {
-    return request<{
-      user: ApiUserDTO;
-      coach?: Record<string, unknown>;
-      atleta?: Record<string, unknown>;
-    }>('/auth/me');
+    return request<AuthSessionPayload>('/auth/me');
   },
 
   async submitOnboarding(datos: Record<string, unknown>) {
-    const res = await request<{ token: string; user: ApiUserDTO }>('/auth/onboarding', {
+    const res = await request<AuthSessionPayload>('/auth/onboarding', {
       method: 'POST',
       body: JSON.stringify(datos),
     });
     if (res.data?.token) {
-      setStoredToken(res.data.token);
+      setBearerToken(res.data.token);
     }
     return res;
   },
 
+  async changePassword(currentPassword: string, newPassword: string) {
+    return request<{ success: boolean; mensaje: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+  },
+
   async logout() {
-    setStoredToken(null);
+    setBearerToken(null);
     return request<{ success: boolean }>('/auth/logout', { method: 'POST' });
   },
 
@@ -209,8 +331,20 @@ export const api = {
     return request<Record<string, unknown>>(`/coach/athletes/${id}`);
   },
 
-  async createAthlete(datos: Record<string, unknown>) {
-    return request<Record<string, unknown>>('/coach/athletes', {
+  async createAthlete(datos: {
+    nombre: string;
+    email: string;
+    passwordInicial?: string;
+    deporte: string;
+    genero: 'F' | 'M' | 'OTRO';
+    club?: string;
+    nivel?: string;
+    pesoKg: number;
+    alturaCm: number;
+    fum?: string;
+    duracionCiclo?: number;
+  }) {
+    return request<CreateAthleteResponse>('/coach/athletes', {
       method: 'POST',
       body: JSON.stringify(datos),
     });
