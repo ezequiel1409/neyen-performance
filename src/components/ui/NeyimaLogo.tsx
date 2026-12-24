@@ -4,6 +4,7 @@ export interface NeyimaLogoProps {
   variant?: 'emblema' | 'lockup';
   theme?: 'claro' | 'oscuro' | 'auto';
   roleTag?: 'COACH' | 'ALUMNO';
+  subtitle?: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
   showText?: boolean;
@@ -13,6 +14,7 @@ export const NeyimaLogo: React.FC<NeyimaLogoProps> = ({
   variant = 'lockup',
   theme = 'auto',
   roleTag,
+  subtitle,
   size = 'md',
   className = '',
   showText = true,
@@ -99,11 +101,18 @@ export const NeyimaLogo: React.FC<NeyimaLogoProps> = ({
 
       {showText && (
         <div className="leading-tight">
-          <span className="font-extrabold tracking-wider text-[var(--txt)] text-lg block">
-            NEYIMA
-          </span>
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="font-extrabold tracking-[0.04em] text-[var(--txt)] text-lg sm:text-xl leading-none">
+              NEYIMA
+            </span>
+            {subtitle && (
+              <span className="text-sm font-medium text-[var(--mut)] leading-none">
+                {subtitle}
+              </span>
+            )}
+          </div>
           {roleTag && (
-            <span className="text-xs font-extrabold tracking-wider uppercase text-[var(--mut)] block -mt-0.5">
+            <span className="text-xs font-extrabold tracking-wider uppercase text-[var(--mut)] block mt-0.5">
               {roleTag}
             </span>
           )}

@@ -7,12 +7,21 @@ import React, { useState } from 'react';
 import { Atleta, GeneroAtleta } from '../../types';
 import { calcularFaseCicloActual } from '../../utils/trainingMath';
 import { AlertBanner } from '../ui/AlertBanner';
+import { IconInterface } from '../ui/icons/IconInterface';
 
 interface NewAthleteRegistrationCardProps {
   totalAtletas: number;
   clubes: string[];
   onAgregarClub: (nombreClub: string) => void;
-  onCrearAtleta: (nuevoAtleta: Atleta) => void;
+  onCrearAtleta: (
+    nuevoAtleta: Atleta,
+    opciones?: { email?: string; passwordInicial?: string }
+  ) => Promise<{
+    ok: boolean;
+    passwordInicial?: string;
+    passwordGeneradaAutomaticamente?: boolean;
+    error?: string;
+  }>;
 }
 
 export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProps> = ({
@@ -23,6 +32,13 @@ export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProp
 }) => {
   const [nombre, setNombre] = useState('');
   const [email, setEmail] = useState('');
+  const [passwordInicial, setPasswordInicial] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const [credencialesCreadas, setCredencialesCreadas] = useState<{
+    email: string;
+    password: string;
+  } | null>(null);
+  const [copiado, setCopiado] = useState(false);
   const [genero, setGenero] = useState<GeneroAtleta>('F');
   const [clubSeleccionado, setClubSeleccionado] = useState<string>(clubes[0] || 'Club Atlético Obras');
   const [modoNuevoClub, setModoNuevoClub] = useState<boolean>(false);
@@ -46,10 +62,11 @@ export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProp
   const previewCiclo =
     genero === 'F' && fum ? calcularFaseCicloActual(fum, duracionCiclo, 5) : null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorValidacion(null);
     setMensajeExito(null);
+    setCredencialesCreadas(null);
 
     const nombreLimpio = nombre.trim();
     if (nombreLimpio.length < 3) {
@@ -62,8 +79,20 @@ export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProp
       return;
     }
 
-    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setErrorValidacion('Ingresá un correo electrónico válido o dejalo vacío.');
+    const emailLimpio = email.trim().toLowerCase();
+    if (!emailLimpio || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailLimpio)) {
+      setErrorValidacion('Ingresá un correo electrónico válido para que el atleta pueda iniciar sesión.');
+      return;
+    }
+
+    const claveLimpia = passwordInicial.trim();
+    if (
+      claveLimpia &&
+      (claveLimpia.length < 8 || !/[A-Za-zÁÉÍÓÚáéíóúÑñ]/.test(claveLimpia) || !/\d/.test(claveLimpia))
+    ) {
+      setErrorValidacion(
+        'La contraseña inicial debe tener al menos 8 caracteres con letras y números (o dejala vacía para autogenerarla).'
+      );
       return;
     }
 
@@ -131,16 +160,44 @@ export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProp
           : undefined,
     };
 
-    onCrearAtleta(nuevoAtleta);
+    setGuardando(true);
+    const res = await onCrearAtleta(nuevoAtleta, {
+      email: emailLimpio,
+      passwordInicial: claveLimpia || undefined,
+    });
+    setGuardando(false);
+
+    if (!res.ok) {
+      setErrorValidacion(res.error || 'No se pudo registrar el atleta.');
+      return;
+    }
+
     setNombre('');
     setEmail('');
+    setPasswordInicial('');
     setModoNuevoClub(false);
     setNuevoClubNombre('');
+    if (res.passwordInicial) {
+      setCredencialesCreadas({ email: emailLimpio, password: res.passwordInicial });
+    }
     setMensajeExito(
-      `${nombreLimpio} (${genero}) registrado como ${clubFinal || 'Atleta Personalizado (1 a 1)'}${
+      `${nombreLimpio} (${genero}) registrado en ${clubFinal || 'Personalizado (1 a 1)'}${
         genero === 'F' ? ` · ${previewCiclo?.nombreFaseLegible}` : ''
       }`
     );
+  };
+
+  const handleCopiarAcceso = async () => {
+    if (!credencialesCreadas) return;
+    try {
+      await navigator.clipboard.writeText(
+        `Acceso NEYIMA\nCorreo: ${credencialesCreadas.email}\nContraseña inicial: ${credencialesCreadas.password}`
+      );
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
   };
 
   return (
@@ -168,6 +225,29 @@ export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProp
           message={mensajeExito}
           onClose={() => setMensajeExito(null)}
         />
+      )}
+
+      {credencialesCreadas && (
+        <div className="rounded-xl border border-[var(--bord)] bg-[var(--bg)] p-3 space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-extrabold text-[var(--txt)]">Credenciales de acceso</span>
+            <button
+              type="button"
+              onClick={() => void handleCopiarAcceso()}
+              className="inline-flex items-center gap-1 font-bold text-[var(--link)] hover:underline cursor-pointer"
+            >
+              <IconInterface name={copiado ? 'check' : 'copy'} size={13} />
+              <span>{copiado ? 'Copiado' : 'Copiar'}</span>
+            </button>
+          </div>
+          <p className="text-[var(--mut)]">
+            Correo: <strong className="text-[var(--txt)]">{credencialesCreadas.email}</strong>
+          </p>
+          <p className="text-[var(--mut)]">
+            Clave inicial:{' '}
+            <strong className="font-mono text-[var(--txt)]">{credencialesCreadas.password}</strong>
+          </p>
+        </div>
       )}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-3">
@@ -320,15 +400,30 @@ export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProp
 
         <div>
           <label htmlFor="new-email" className="block text-xs font-bold text-[var(--mut)] mb-1">
-            Correo de sesión
+            Correo de sesión *
           </label>
           <input
             id="new-email"
             type="email"
+            required
             placeholder="atleta@club.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full h-10 px-3 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-xs text-[var(--txt)] outline-hidden"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="new-password" className="block text-xs font-bold text-[var(--mut)] mb-1">
+            Contraseña inicial (opcional)
+          </label>
+          <input
+            id="new-password"
+            type="text"
+            placeholder="Vacío = autogenerar clave segura"
+            value={passwordInicial}
+            onChange={(e) => setPasswordInicial(e.target.value)}
+            className="w-full h-10 px-3 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-xs font-mono text-[var(--txt)] placeholder:font-sans outline-hidden"
           />
         </div>
 
@@ -406,9 +501,11 @@ export const NewAthleteRegistrationCard: React.FC<NewAthleteRegistrationCardProp
 
         <button
           type="submit"
-          className="w-full min-h-[46px] rounded-xl border-0 bg-[var(--navbg)] text-[var(--navon)] font-extrabold text-xs sm:text-sm hover:opacity-95 transition cursor-pointer"
+          disabled={guardando}
+          aria-busy={guardando}
+          className="w-full min-h-[46px] rounded-xl border-0 bg-[var(--navbg)] text-[var(--navon)] font-extrabold text-xs sm:text-sm hover:opacity-95 transition cursor-pointer disabled:opacity-60"
         >
-          Guardar atleta en Club
+          {guardando ? 'Registrando atleta...' : 'Guardar atleta en Club'}
         </button>
       </form>
     </div>

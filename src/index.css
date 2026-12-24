@@ -40,7 +40,10 @@
 /* ==========================================================================
    TOKENS OFICIALES NEYIMA - Modo Claro por defecto
    ========================================================================== */
-:root {
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
   /* Marca fundamental */
   --rojo: #F92424;
   --burdeos: #3C0016;
@@ -63,6 +66,15 @@
   --todo: #8F7A5E;
   --field: #6A3B49;
   --focus: #3C0016;
+
+  /* Panel editorial de Login (fiel a loginb-claro) */
+  --login-hero-bg: #3C0016;
+  --login-hero-circle-lg: #5A1830;
+  --login-hero-circle-md: #2A000F;
+  --login-hero-text: #F1EADD;
+  --login-hero-pill-bg: #FAF6EE;
+  --login-hero-pill-txt: #3C0016;
+  --login-hero-pill-bord: transparent;
 
   /* 5 Estados del sistema (Modo Claro) */
   --estado-ok-fondo: #DCEBDD;
@@ -93,12 +105,11 @@
 }
 
 /* ==========================================================================
-   TOKENS OFICIALES NEYIMA - Modo Oscuro
+   TOKENS OFICIALES NEYIMA - Modo Oscuro (preferencia de sistema)
    ========================================================================== */
-.dark,
-[data-theme="dark"],
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #3C0016;
     --surf: #4D0E26;
     --bord: #7A3A52;
@@ -106,7 +117,7 @@
     --mut: #D9CBB5;
     --navbg: #F1EADD;
     --navon: #3C0016;
-    --link: #F1EADD;
+    --link: #FF8A7A;
     --acc: #FF8A7A;
     --okbg: #6B1D3C;
     --oktx: #F1EADD;
@@ -114,6 +125,15 @@
     --todo: #B08495;
     --field: #C9A8B0;
     --focus: #F1EADD;
+
+    /* Panel editorial de Login (fiel a loginb-oscuro) */
+    --login-hero-bg: #4D0E26;
+    --login-hero-circle-lg: #6B1D3C;
+    --login-hero-circle-md: #2A000F;
+    --login-hero-text: #F1EADD;
+    --login-hero-pill-bg: #3C0016;
+    --login-hero-pill-txt: #F1EADD;
+    --login-hero-pill-bord: #7A3A52;
 
     /* 5 Estados del sistema (Modo Oscuro) */
     --estado-ok-fondo: #1F4A33;
@@ -144,8 +164,12 @@
   }
 }
 
+/* ==========================================================================
+   TOKENS OFICIALES NEYIMA - Modo Oscuro explícito (.dark / data-theme)
+   ========================================================================== */
 .dark,
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #3C0016;
   --surf: #4D0E26;
   --bord: #7A3A52;
@@ -153,7 +177,7 @@
   --mut: #D9CBB5;
   --navbg: #F1EADD;
   --navon: #3C0016;
-  --link: #F1EADD;
+  --link: #FF8A7A;
   --acc: #FF8A7A;
   --okbg: #6B1D3C;
   --oktx: #F1EADD;
@@ -161,6 +185,15 @@
   --todo: #B08495;
   --field: #C9A8B0;
   --focus: #F1EADD;
+
+  /* Panel editorial de Login (fiel a loginb-oscuro) */
+  --login-hero-bg: #4D0E26;
+  --login-hero-circle-lg: #6B1D3C;
+  --login-hero-circle-md: #2A000F;
+  --login-hero-text: #F1EADD;
+  --login-hero-pill-bg: #3C0016;
+  --login-hero-pill-txt: #F1EADD;
+  --login-hero-pill-bord: #7A3A52;
 
   /* 5 Estados del sistema (Modo Oscuro) */
   --estado-ok-fondo: #1F4A33;
@@ -189,49 +222,6 @@
   --selected-text: var(--navon);
 }
 
-[data-theme="light"] {
-  --bg: #F1EADD;
-  --surf: #FAF6EE;
-  --bord: #D1C0A5;
-  --txt: #3C0016;
-  --mut: #6A3B49;
-  --navbg: #3C0016;
-  --navon: #F1EADD;
-  --link: #3C0016;
-  --acc: #B80F0F;
-  --okbg: #E6D7BE;
-  --oktx: #3C0016;
-  --done: #3C0016;
-  --todo: #8F7A5E;
-  --field: #6A3B49;
-  --focus: #3C0016;
-
-  --estado-ok-fondo: #DCEBDD;
-  --estado-ok-texto: #1B5A37;
-  --estado-warn-fondo: #F6E3B4;
-  --estado-warn-texto: #6B4500;
-  --estado-proc-fondo: #DCE6F2;
-  --estado-proc-texto: #1D3F66;
-  --estado-neu-fondo: #E6D7BE;
-  --estado-neu-texto: #3C0016;
-  --estado-bad-fondo: #F6D5D2;
-  --estado-bad-texto: #9B1111;
-
-  --bg-app: var(--bg);
-  --card-bg: var(--surf);
-  --card-border: var(--bord);
-  --border-strong: var(--burdeos);
-  --text-main: var(--txt);
-  --text-muted: var(--mut);
-  --primary: var(--burdeos);
-  --primary-hover: var(--acc);
-  --accent-arena: var(--arena);
-  --accent-rojo: var(--rojo);
-  --banner-bg: var(--surf);
-  --selected-fill: var(--burdeos);
-  --selected-text: var(--navon);
-}
-
 @layer base {
   html, body {
     background-color: var(--bg);
@@ -247,6 +237,17 @@
 
   * {
     box-sizing: border-box;
+  }
+
+  ::selection {
+    background-color: var(--navbg);
+    color: var(--navon);
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: var(--txt);
   }
 
   /* Soporte de áreas seguras para pantallas Android edge-to-edge (cámara y barra gestual) */

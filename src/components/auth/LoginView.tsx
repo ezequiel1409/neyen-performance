@@ -1,50 +1,40 @@
 // =====================================================================
-// NEYIMA ATHLETIC PERFORMANCE OS - PANTALLA DE LOGIN
-// DISEÑO EXACTO FIEL A MOCKUPS NEYIMA (loginb-claro / loginb-oscuro)
+// NEYIMA ATHLETIC PERFORMANCE OS - PANTALLA DE LOGIN AUTENTICADO
+// Fiel a maquetas loginb-claro / loginb-oscuro, sin selector de rol
 // =====================================================================
 
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useTraining } from '../../context/TrainingContext';
 import { NeyimaLogo } from '../ui/NeyimaLogo';
 import { Button } from '../ui/Button';
 import { AlertBanner } from '../ui/AlertBanner';
 import type { StatusType } from '../ui/IndicatorStatus';
 import { IconInterface } from '../ui/icons/IconInterface';
+import { LoginBrandPanel } from './LoginBrandPanel';
+import { PasswordInput } from './PasswordInput';
+import { GoogleAuthButton } from './GoogleAuthButton';
+import { RegisterForm } from './RegisterForm';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export const LoginView: React.FC = () => {
-  const { iniciarSesion, atletas } = useTraining();
-  const [email, setEmail] = useState<string>('sofia@neyima.com');
-  const [password, setPassword] = useState<string>('password123');
+interface LoginViewProps {
+  esModoOscuro: boolean;
+  onAlternarTema: () => void;
+}
+
+export const LoginView: React.FC<LoginViewProps> = ({
+  esModoOscuro,
+  onAlternarTema,
+}) => {
+  const { iniciarSesionConCredenciales, iniciarSesionConGoogle } = useTraining();
+  const [modo, setModo] = useState<'LOGIN' | 'REGISTRO'>('LOGIN');
+  const [email, setEmail] = useState<string>('');
+  const [password, setPassword] = useState<string>('');
+  const [cargando, setCargando] = useState<boolean>(false);
   const [errores, setErrores] = useState<{ email?: string; password?: string }>({});
   const [alerta, setAlerta] = useState<{ status: StatusType; message: string } | null>(null);
 
-  const resolverSesionPorCorreo = (correoIngresado: string) => {
-    const correoLimpio = correoIngresado.trim().toLowerCase();
-    if (correoLimpio.includes('coach')) {
-      return { rol: 'COACH' as const, atletaId: undefined };
-    }
-
-    const atletaEncontrado = atletas.find((a) => {
-      const primerNombre = a.nombreCompleto
-        .split(' ')[0]
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
-      return (
-        correoLimpio.includes(primerNombre) ||
-        correoLimpio.includes(a.identificadorAtleta.toLowerCase())
-      );
-    });
-
-    return {
-      rol: 'ALUMNO' as const,
-      atletaId: atletaEncontrado?.identificadorAtleta || atletas[0]?.identificadorAtleta || 'AL0001',
-    };
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const nuevosErrores: { email?: string; password?: string } = {};
 
@@ -54,247 +44,207 @@ export const LoginView: React.FC = () => {
       nuevosErrores.email = 'Ingresá un correo electrónico válido.';
     }
 
-    if (!password.trim()) {
+    if (!password) {
       nuevosErrores.password = 'Ingresá tu contraseña.';
-    } else if (password.trim().length < 4) {
-      nuevosErrores.password = 'La contraseña debe tener al menos 4 caracteres.';
     }
 
     setErrores(nuevosErrores);
     if (Object.keys(nuevosErrores).length > 0) {
-      setAlerta({ status: 'bad', message: 'Revisá los datos de acceso marcados antes de ingresar.' });
+      setAlerta(null);
       return;
     }
 
     setAlerta(null);
-    const { rol, atletaId } = resolverSesionPorCorreo(email);
-    iniciarSesion(rol, email.trim(), atletaId);
+    setCargando(true);
+    const resultado = await iniciarSesionConCredenciales(email.trim(), password);
+    setCargando(false);
+
+    if (!resultado.ok) {
+      setAlerta({
+        status: 'bad',
+        message: resultado.error || 'Correo o contraseña incorrectos.',
+      });
+    }
   };
 
-  const handleGoogleLogin = () => {
-    setAlerta(null);
-    const { rol, atletaId } = resolverSesionPorCorreo(email);
-    iniciarSesion(rol, email.trim() || 'sofia@neyima.com', atletaId);
-  };
+  const handleGoogleCredential = useCallback(
+    async (idToken: string) => {
+      setAlerta(null);
+      setCargando(true);
+      const resultado = await iniciarSesionConGoogle(idToken);
+      setCargando(false);
+      if (!resultado.ok) {
+        setAlerta({
+          status: 'bad',
+          message: resultado.error || 'No fue posible iniciar sesión con Google.',
+        });
+      }
+    },
+    [iniciarSesionConGoogle]
+  );
+
+  const handleGoogleError = useCallback((mensaje: string) => {
+    setAlerta({ status: 'warn', message: mensaje });
+  }, []);
 
   return (
-    <div className="min-h-screen w-full flex bg-[var(--bg)] text-[var(--txt)] transition-colors safe-area-pt">
-      {/* Columna Izquierda: Formulario de inicio de sesión */}
-      <div className="w-full lg:w-[460px] xl:w-[520px] shrink-0 flex flex-col justify-between p-6 sm:p-10 lg:p-12 xl:p-16">
-        <div className="w-full max-w-md mx-auto my-auto">
-          {/* Logo NEYIMA con Emblema oficial */}
-          <div className="mb-10 sm:mb-12">
-            <NeyimaLogo size="md" variant="emblema" />
-          </div>
+    <div className="min-h-[100dvh] w-full flex flex-col lg:flex-row bg-[var(--bg)] text-[var(--txt)] transition-colors">
+      {/* Columna Izquierda: Formulario de acceso (safe-area aplicado aquí, nunca sobre el panel derecho) */}
+      <main className="flex-1 lg:flex-none w-full lg:w-[47%] lg:min-w-[460px] lg:max-w-[640px] shrink-0 flex flex-col justify-between px-6 sm:px-10 lg:px-14 xl:px-20 pb-8 safe-area-pt lg:pt-10">
+        {/* Cabecera de marca + cambio rápido de tema */}
+        <header className="w-full max-w-[440px] mx-auto flex items-center justify-between gap-3 pt-2 lg:pt-0">
+          <NeyimaLogo size="md" variant="emblema" subtitle="Alto rendimiento" />
+          <button
+            type="button"
+            onClick={onAlternarTema}
+            aria-label={esModoOscuro ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+            title={esModoOscuro ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl border border-[var(--bord)] bg-[var(--surf)] text-[var(--txt)] hover:bg-[var(--okbg)]/60 transition cursor-pointer"
+          >
+            <IconInterface
+              name={esModoOscuro ? 'sun' : 'moon'}
+              size={18}
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+          </button>
+        </header>
 
-          {/* Título de bienvenida */}
-          <div className="mb-7">
-            <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--txt)] tracking-tight">
-              Bienvenido de nuevo
-            </h1>
-            <p className="text-base text-[var(--mut)] font-medium mt-1.5">
-              Ingresá para ver tu plan de entrenamiento.
-            </p>
-          </div>
+        {/* Cuerpo central del formulario */}
+        <div className="w-full max-w-[440px] mx-auto my-auto py-8 sm:py-10">
+          {modo === 'REGISTRO' ? (
+            <RegisterForm onVolverLogin={() => setModo('LOGIN')} />
+          ) : (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--txt)] tracking-[-0.025em] leading-tight">
+                  Bienvenido de nuevo
+                </h1>
+                <p className="text-base text-[var(--mut)] font-medium mt-2 leading-relaxed">
+                  Ingresá con tu cuenta para abrir tu panel de entrenamiento.
+                </p>
+              </div>
 
-          {/* Botón de Google OAuth */}
-          <div className="mb-5">
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              className="w-full min-h-[48px] rounded-xl border border-[var(--bord)] bg-[var(--surf)] hover:bg-[var(--bg)] text-[var(--txt)] font-bold text-sm flex items-center justify-center gap-3 transition shadow-xs cursor-pointer"
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.65v3.03h3.88c2.28-2.1 3.66-5.2 3.66-9.12z"
+              {alerta && (
+                <AlertBanner
+                  status={alerta.status}
+                  message={alerta.message}
+                  onClose={() => setAlerta(null)}
                 />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.03c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.13C3.27 21.43 7.35 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.57H1.25C.45 8.15 0 9.97 0 12s.45 3.85 1.25 5.43l4.03-3.14z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.35 0 3.27 2.57 1.25 6.57l4.03 3.14c.95-2.83 3.6-4.96 6.72-4.96z"
-                />
-              </svg>
-              <span>Continuar con Google</span>
-            </button>
-          </div>
+              )}
 
-          <div className="relative flex items-center justify-center my-5">
-            <div className="border-t border-[var(--bord)] w-full" />
-            <span className="bg-[var(--bg)] px-3 text-xs font-bold text-[var(--mut)] uppercase tracking-wider absolute">
-              o con correo
-            </span>
-          </div>
+              <form onSubmit={handleSubmit} noValidate className="space-y-5">
+                <div className="space-y-1.5">
+                  <label htmlFor="correo" className="block text-sm font-bold text-[var(--txt)]">
+                    Correo electrónico
+                  </label>
+                  <input
+                    id="correo"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    disabled={cargando}
+                    value={email}
+                    aria-invalid={Boolean(errores.email)}
+                    aria-describedby={errores.email ? 'correo-error' : undefined}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (errores.email) setErrores((prev) => ({ ...prev, email: undefined }));
+                    }}
+                    placeholder="nombre@correo.com"
+                    className={`w-full min-h-[48px] rounded-xl border-2 bg-[var(--surf)] px-3.5 py-2.5 text-base text-[var(--txt)] placeholder-[var(--mut)] focus:outline-none transition disabled:opacity-60 ${
+                      errores.email
+                        ? 'border-[var(--estado-bad-texto)] focus:border-[var(--estado-bad-texto)]'
+                        : 'border-[var(--field)] focus:border-[var(--focus)]'
+                    }`}
+                  />
+                  {errores.email && (
+                    <span
+                      id="correo-error"
+                      role="alert"
+                      className="flex items-center gap-1.5 text-xs font-bold text-[var(--estado-bad-texto)]"
+                    >
+                      <IconInterface name="alert" size={14} strokeWidth={2.2} aria-hidden="true" />
+                      <span>{errores.email}</span>
+                    </span>
+                  )}
+                </div>
 
-          {alerta && (
-            <div className="mb-4">
-              <AlertBanner
-                status={alerta.status}
-                message={alerta.message}
-                onClose={() => setAlerta(null)}
+                <div>
+                  <PasswordInput
+                    id="password"
+                    label="Contraseña"
+                    value={password}
+                    disabled={cargando}
+                    autoComplete="current-password"
+                    error={errores.password}
+                    onChange={(val) => {
+                      setPassword(val);
+                      if (errores.password) setErrores((prev) => ({ ...prev, password: undefined }));
+                    }}
+                  />
+                  <div className="flex justify-end pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAlerta({
+                          status: 'proc',
+                          message:
+                            'Si olvidaste tu contraseña, solicitá a tu Coach el restablecimiento o un nuevo acceso desde tu perfil.',
+                        })
+                      }
+                      className="text-sm font-bold text-[var(--link)] hover:underline underline-offset-4 py-1 cursor-pointer"
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  </div>
+                </div>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  disabled={cargando}
+                  aria-busy={cargando}
+                  className="font-extrabold text-base min-h-[52px]"
+                >
+                  {cargando ? 'Verificando acceso...' : 'Ingresar'}
+                </Button>
+              </form>
+
+              <GoogleAuthButton
+                esModoOscuro={esModoOscuro}
+                onCredential={handleGoogleCredential}
+                onError={handleGoogleError}
               />
+
+              <p className="text-sm text-[var(--mut)] text-center flex items-center justify-center flex-wrap gap-1.5 pt-1">
+                <span>¿Primera vez en NEYIMA?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAlerta(null);
+                    setErrores({});
+                    setModo('REGISTRO');
+                  }}
+                  className="font-bold text-[var(--link)] underline underline-offset-4 hover:opacity-80 cursor-pointer"
+                >
+                  Creá tu cuenta
+                </button>
+              </p>
             </div>
           )}
-
-          {/* Formulario Tradicional */}
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-1">
-              <label
-                htmlFor="correo"
-                className="block text-xs font-bold uppercase tracking-wider text-[var(--txt)]"
-              >
-                Correo electrónico
-              </label>
-              <input
-                id="correo"
-                type="email"
-                value={email}
-                aria-invalid={Boolean(errores.email)}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (errores.email) setErrores((prev) => ({ ...prev, email: undefined }));
-                }}
-                placeholder="nombre@correo.com"
-                className={`w-full rounded-xl border-2 bg-[var(--surf)] px-3.5 py-2.5 text-sm text-[var(--txt)] placeholder-[var(--mut)] focus:outline-none transition min-h-[48px] ${
-                  errores.email
-                    ? 'border-[var(--estado-bad-texto)]'
-                    : 'border-[var(--field)] focus:border-[var(--link)]'
-                }`}
-              />
-              {errores.email && (
-                <span role="alert" className="flex items-center gap-1.5 text-xs font-bold text-[var(--estado-bad-texto)]">
-                  <IconInterface name="alert" size={14} strokeWidth={2.2} aria-hidden="true" />
-                  <span>{errores.email}</span>
-                </span>
-              )}
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="password"
-                className="block text-xs font-bold uppercase tracking-wider text-[var(--txt)]"
-              >
-                Contraseña
-              </label>
-              <input
-                id="password"
-                type="password"
-                value={password}
-                aria-invalid={Boolean(errores.password)}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (errores.password) setErrores((prev) => ({ ...prev, password: undefined }));
-                }}
-                placeholder="Tu contraseña"
-                className={`w-full rounded-xl border-2 bg-[var(--surf)] px-3.5 py-2.5 text-sm text-[var(--txt)] placeholder-[var(--mut)] focus:outline-none transition min-h-[48px] ${
-                  errores.password
-                    ? 'border-[var(--estado-bad-texto)]'
-                    : 'border-[var(--field)] focus:border-[var(--link)]'
-                }`}
-              />
-              {errores.password && (
-                <span role="alert" className="flex items-center gap-1.5 text-xs font-bold text-[var(--estado-bad-texto)]">
-                  <IconInterface name="alert" size={14} strokeWidth={2.2} aria-hidden="true" />
-                  <span>{errores.password}</span>
-                </span>
-              )}
-              <div className="text-right pt-0.5">
-                <a
-                  href="#olvide-contrasena"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setAlerta({
-                      status: 'proc',
-                      message: 'Podés solicitar a tu Coach el restablecimiento de tu clave o enlace de acceso.',
-                    });
-                  }}
-                  className="text-xs font-bold text-[var(--link)] hover:underline"
-                >
-                  ¿Olvidaste tu contraseña?
-                </a>
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              fullWidth
-              className="font-extrabold text-base min-h-[52px] shadow-sm"
-            >
-              Ingresar
-            </Button>
-          </form>
-
-          {/* Enlace de registro / acceso */}
-          <div className="mt-6 text-center text-xs text-[var(--mut)]">
-            <span>¿Primera vez? </span>
-            <a
-              href="#pedir-acceso"
-              onClick={(e) => {
-                e.preventDefault();
-                setAlerta({
-                  status: 'proc',
-                  message: 'Contactá a tu preparador físico para que active tu usuario y plan en NEYIMA.',
-                });
-              }}
-              className="font-bold text-[var(--txt)] underline"
-            >
-              Pedí acceso a tu coach
-            </a>
-          </div>
         </div>
 
-        {/* Footer legal */}
-        <p className="text-xs text-[var(--mut)] text-center mt-8">
-          NEYIMA Athletic Performance OS • Versión 2.0
-        </p>
-      </div>
+        {/* Pie institucional discreto */}
+        <footer className="w-full max-w-[440px] mx-auto text-xs text-[var(--mut)] text-center">
+          NEYIMA Athletic Performance OS
+        </footer>
+      </main>
 
-      {/* Columna Derecha: Ilustración y composición geométrica de marca a ancho completo */}
-      <div className="hidden lg:flex lg:flex-1 bg-[#3C0016] relative flex-col justify-end p-12 xl:p-16 overflow-hidden select-none dark:border-l dark:border-[var(--bord)]">
-        {/* Composición de círculos de marca según diseño NEYIMA */}
-        <div
-          className="absolute w-[520px] h-[520px] rounded-full bg-[#5A1830] right-[-140px] top-[-120px]"
-          aria-hidden="true"
-        />
-        <div
-          className="absolute w-[300px] h-[300px] rounded-full bg-[#2A000F] right-[140px] top-[200px]"
-          aria-hidden="true"
-        />
-        <div
-          className="absolute w-[120px] h-[120px] rounded-full bg-[#F92424] right-[90px] top-[150px] shadow-lg"
-          aria-hidden="true"
-        />
-
-        {/* Frase de marca y badges de pilares metodológicos */}
-        <div className="relative z-10 space-y-6">
-          <h2 className="text-4xl xl:text-5xl font-extrabold text-[#F1EADD] tracking-tight leading-tight max-w-lg">
-            Entrená con plan.
-            <br />
-            Recuperá con datos.
-          </h2>
-
-          <div className="flex flex-wrap gap-2.5">
-            <span className="rounded-full bg-[#FAF6EE] text-[#3C0016] font-bold text-xs px-4 py-2 shadow-sm">
-              Cargas por %1RM
-            </span>
-            <span className="rounded-full bg-[#FAF6EE] text-[#3C0016] font-bold text-xs px-4 py-2 shadow-sm">
-              Sueño y HRV
-            </span>
-            <span className="rounded-full bg-[#FAF6EE] text-[#3C0016] font-bold text-xs px-4 py-2 shadow-sm">
-              Progreso visible
-            </span>
-          </div>
-        </div>
-      </div>
+      {/* Columna Derecha: Panel editorial de marca a altura y ancho completos */}
+      <LoginBrandPanel />
     </div>
   );
 };

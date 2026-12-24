@@ -12,18 +12,23 @@ export type IconInterfaceName =
   | 'check'
   | 'clipboard'
   | 'clock'
+  | 'copy'
   | 'drop'
   | 'dumbbell'
+  | 'eye'
+  | 'eye-off'
   | 'gauge'
   | 'heart'
   | 'history'
   | 'home'
   | 'info'
+  | 'lock'
   | 'logout'
   | 'moon'
   | 'more'
   | 'plus'
   | 'star'
+  | 'sun'
   | 'trend'
   | 'users'
   | 'x';
@@ -112,10 +117,33 @@ export const IconInterface: React.FC<IconInterfaceProps> = ({
             <path d="M12 7v5l3 2" />
           </>
         );
+      case 'copy':
+        return (
+          <>
+            <rect x="9" y="9" width="11" height="11" rx="2" />
+            <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+          </>
+        );
       case 'drop':
         return <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" />;
       case 'dumbbell':
         return <path d="M3 9v6M6 6.5v11M18 6.5v11M21 9v6M6 12h12" />;
+      case 'eye':
+        return (
+          <>
+            <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" />
+            <circle cx="12" cy="12" r="3" />
+          </>
+        );
+      case 'eye-off':
+        return (
+          <>
+            <path d="M3 3l18 18" />
+            <path d="M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5" />
+            <path d="M9.4 5.7A10.7 10.7 0 0 1 12 5.5c6.5 0 10 6.5 10 6.5a17.6 17.6 0 0 1-3.2 4.1" />
+            <path d="M6.2 7.5A17.8 17.8 0 0 0 2 12s3.5 6.5 10 6.5c1.5 0 2.9-.3 4.2-.9" />
+          </>
+        );
       case 'gauge':
         return (
           <>
@@ -141,6 +169,13 @@ export const IconInterface: React.FC<IconInterfaceProps> = ({
             <path d="M12 11v5M12 8v.01" />
           </>
         );
+      case 'lock':
+        return (
+          <>
+            <rect x="4" y="11" width="16" height="10" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </>
+        );
       case 'logout':
         return (
           <>
@@ -161,6 +196,13 @@ export const IconInterface: React.FC<IconInterfaceProps> = ({
         return <path d="M12 5v14M5 12h14" />;
       case 'star':
         return <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8L12 3.5z" />;
+      case 'sun':
+        return (
+          <>
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+          </>
+        );
       case 'trend':
         return <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />;
       case 'users':

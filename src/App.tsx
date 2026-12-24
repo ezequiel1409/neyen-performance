@@ -31,44 +31,21 @@ import { UserAccountMenu } from './components/ui/UserAccountMenu';
 import { TrainingProvider, useTraining } from './context/TrainingContext';
 import { useAndroidBackNavigation } from './utils/nativeBridge';
 
-const MainLayout: React.FC = () => {
-  const { estaAutenticado, perfilCompletado, rolActivo, atletaActual, macrociclo } = useTraining();
+interface AuthenticatedShellProps {
+  esModoOscuro: boolean;
+  onAlternarTema: () => void;
+}
+
+const AuthenticatedShell: React.FC<AuthenticatedShellProps> = ({
+  esModoOscuro,
+  onAlternarTema,
+}) => {
+  const { rolActivo, atletaActual, macrociclo } = useTraining();
 
   const [seccionCoach, setSeccionCoach] = useState<CoachNavSection>('RESUMEN');
   const [atletaDetalleAbierto, setAtletaDetalleAbierto] = useState<boolean>(false);
   const [vistaAlumnoActual, setVistaAlumnoActual] = useState<VistaAlumno>('HOY');
   const [workoutActivo, setWorkoutActivo] = useState<boolean>(false);
-
-  // Control de Modo Oscuro instantáneo
-  const [esModoOscuro, setEsModoOscuro] = useState<boolean>(() => {
-    try {
-      const guardado = localStorage.getItem('theme');
-      if (guardado) return guardado === 'dark';
-      return document.documentElement.classList.contains('dark');
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    if (esModoOscuro) {
-      document.documentElement.classList.add('dark');
-      document.documentElement.setAttribute('data-theme', 'dark');
-      try {
-        localStorage.setItem('theme', 'dark');
-      } catch {}
-    } else {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.setAttribute('data-theme', 'light');
-      try {
-        localStorage.setItem('theme', 'light');
-      } catch {}
-    }
-  }, [esModoOscuro]);
-
-  const alternarTema = () => {
-    setEsModoOscuro((prev) => !prev);
-  };
 
   // Soporte del gesto/botón físico "Atrás" de Android para navegación nativa sin cerrar la APK
   const esVistaPrincipal =
@@ -99,16 +76,6 @@ const MainLayout: React.FC = () => {
       bloquesDeEjercicios: [],
     };
 
-  // Si no está autenticado, renderizar la pantalla de Login
-  if (!estaAutenticado) {
-    return <LoginView />;
-  }
-
-  // Si no completó onboarding de perfil
-  if (!perfilCompletado) {
-    return <OnboardingView />;
-  }
-
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--txt)] flex flex-col font-sans transition-colors duration-200">
       {/* =====================================================================
@@ -119,7 +86,7 @@ const MainLayout: React.FC = () => {
 
         <UserAccountMenu
           esModoOscuro={esModoOscuro}
-          onAlternarTema={alternarTema}
+          onAlternarTema={onAlternarTema}
           variant="compact"
         />
       </header>
@@ -162,14 +129,14 @@ const MainLayout: React.FC = () => {
               seccionActiva={seccionCoach}
               onCambiarSeccion={setSeccionCoach}
               esModoOscuro={esModoOscuro}
-              onAlternarTema={alternarTema}
+              onAlternarTema={onAlternarTema}
             />
           ) : (
             <AthleteSidebar
               vistaActual={vistaAlumnoActual}
               onCambiarVista={setVistaAlumnoActual}
               esModoOscuro={esModoOscuro}
-              onAlternarTema={alternarTema}
+              onAlternarTema={onAlternarTema}
             />
           )}
         </div>
@@ -304,6 +271,70 @@ const MainLayout: React.FC = () => {
         <BottomNav vistaActual={vistaAlumnoActual} onCambiarVista={setVistaAlumnoActual} />
       )}
     </div>
+  );
+};
+
+const MainLayout: React.FC = () => {
+  const { estaAutenticado, verificandoSesion, perfilCompletado, usuarioActual } = useTraining();
+
+  // Control de Modo Oscuro instantáneo
+  const [esModoOscuro, setEsModoOscuro] = useState<boolean>(() => {
+    try {
+      const guardado = localStorage.getItem('theme');
+      if (guardado) return guardado === 'dark';
+      return document.documentElement.classList.contains('dark');
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (esModoOscuro) {
+      document.documentElement.classList.add('dark');
+      document.documentElement.setAttribute('data-theme', 'dark');
+      try {
+        localStorage.setItem('theme', 'dark');
+      } catch {}
+    } else {
+      document.documentElement.classList.remove('dark');
+      document.documentElement.setAttribute('data-theme', 'light');
+      try {
+        localStorage.setItem('theme', 'light');
+      } catch {}
+    }
+  }, [esModoOscuro]);
+
+  const alternarTema = () => {
+    setEsModoOscuro((prev) => !prev);
+  };
+
+  if (verificandoSesion) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="min-h-[100dvh] w-full flex flex-col items-center justify-center gap-4 bg-[var(--bg)] text-[var(--txt)] px-6 transition-colors"
+      >
+        <NeyimaLogo size="lg" variant="emblema" subtitle="Alto rendimiento" />
+        <p className="text-sm font-bold text-[var(--mut)]">Verificando tu sesión...</p>
+      </div>
+    );
+  }
+
+  if (!estaAutenticado) {
+    return <LoginView esModoOscuro={esModoOscuro} onAlternarTema={alternarTema} />;
+  }
+
+  if (!perfilCompletado) {
+    return <OnboardingView key={usuarioActual?.id || 'onboarding'} />;
+  }
+
+  return (
+    <AuthenticatedShell
+      key={usuarioActual?.id || 'auth-shell'}
+      esModoOscuro={esModoOscuro}
+      onAlternarTema={alternarTema}
+    />
   );
 };
 

@@ -2,8 +2,17 @@
 // NEYEN ATHLETIC - CONTEXTO GLOBAL DE ENTRENAMIENTO (ESTADO REACTIVO)
 // =====================================================================
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { api } from '../infrastructure/api/client';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  api,
+  type ApiCoachProfileDTO,
+  type ApiUserDTO,
+  type AuthSessionPayload,
+} from '../infrastructure/api/client';
+import {
+  limpiarClavesAuthLegadas,
+  sincronizarAtletaDeSesion,
+} from './sessionHydration';
 import {
   ATLETA_FEMENINA_DEMO,
   ATLETA_FEMENINA_2_DEMO,
@@ -32,25 +41,58 @@ import {
   calcularUnRepeticionMaximaEpley,
 } from '../utils/trainingMath';
 
-interface TrainingContextType {
-  // Autenticación & Sesión de usuario
-  estaAutenticado: boolean;
-  perfilCompletado: boolean;
-  usuarioEmail: string;
-  iniciarSesion: (rol: 'COACH' | 'ALUMNO', email?: string, atletaId?: string) => void;
-  completarPerfil: (datosPerfil: Partial<Atleta>) => void;
-  cerrarSesion: () => void;
+interface AuthActionResult {
+  ok: boolean;
+  error?: string;
+}
 
-  // Rol activo
+interface CrearAtletaOpciones {
+  email?: string;
+  passwordInicial?: string;
+}
+
+interface CrearAtletaResult {
+  ok: boolean;
+  passwordInicial?: string;
+  passwordGeneradaAutomaticamente?: boolean;
+  error?: string;
+}
+
+interface TrainingContextType {
+  // Autenticación & Sesión verificada en servidor (sin selector manual de roles)
+  estaAutenticado: boolean;
+  verificandoSesion: boolean;
+  perfilCompletado: boolean;
+  usuarioActual: ApiUserDTO | null;
+  perfilCoach: ApiCoachProfileDTO | null;
+  usuarioEmail: string;
   rolActivo: 'COACH' | 'ALUMNO';
-  setRolActivo: (rol: 'COACH' | 'ALUMNO') => void;
+  iniciarSesionConCredenciales: (email: string, password: string) => Promise<AuthActionResult>;
+  registrarCuenta: (datos: {
+    nombre: string;
+    email: string;
+    password: string;
+    rol: 'COACH' | 'ALUMNO';
+    codigoInvitacion?: string;
+  }) => Promise<AuthActionResult>;
+  iniciarSesionConGoogle: (
+    idToken: string,
+    rolDeseado?: 'COACH' | 'ALUMNO',
+    codigoInvitacion?: string
+  ) => Promise<AuthActionResult>;
+  cambiarContrasena: (currentPassword: string, newPassword: string) => Promise<AuthActionResult>;
+  completarPerfil: (
+    datosPerfil: Partial<Atleta>,
+    datosBackend?: Record<string, unknown>
+  ) => Promise<AuthActionResult>;
+  cerrarSesion: () => Promise<void>;
 
   // Atleta seleccionado y Clubes
   atletaSeleccionadoId: string;
   setAtletaSeleccionadoId: (id: string) => void;
   atletaActual: Atleta;
   atletas: Atleta[];
-  agregarAtleta: (atleta: Atleta) => void;
+  agregarAtleta: (atleta: Atleta, opciones?: CrearAtletaOpciones) => Promise<CrearAtletaResult>;
   clubes: string[];
   agregarClub: (nombreClub: string) => void;
 
@@ -102,46 +144,15 @@ const TrainingContext = createContext<TrainingContextType | null>(null);
 const STORAGE_KEY = 'neyen_performance_state_v3';
 
 export const TrainingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [estaAutenticado, setEstaAutenticado] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('neyen_auth_session') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [usuarioActual, setUsuarioActual] = useState<ApiUserDTO | null>(null);
+  const [perfilCoach, setPerfilCoach] = useState<ApiCoachProfileDTO | null>(null);
+  const [verificandoSesion, setVerificandoSesion] = useState<boolean>(true);
+  const [atletaSeleccionadoId, setAtletaSeleccionadoId] = useState<string>('AL0001');
 
-  const [perfilCompletado, setPerfilCompletado] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('neyen_profile_completed') === 'true';
-    } catch {
-      return true; // por defecto demo completo
-    }
-  });
-
-  const [usuarioEmail, setUsuarioEmail] = useState<string>(() => {
-    try {
-      return localStorage.getItem('neyen_auth_email') || 'sofia@neyima.com';
-    } catch {
-      return 'sofia@neyima.com';
-    }
-  });
-
-  const [rolActivo, setRolActivo] = useState<'COACH' | 'ALUMNO'>(() => {
-    try {
-      const saved = localStorage.getItem('neyen_auth_role');
-      return saved === 'COACH' || saved === 'ALUMNO' ? saved : 'ALUMNO';
-    } catch {
-      return 'ALUMNO';
-    }
-  });
-
-  const [atletaSeleccionadoId, setAtletaSeleccionadoId] = useState<string>(() => {
-    try {
-      return localStorage.getItem('neyen_auth_athlete_id') || 'AL0001';
-    } catch {
-      return 'AL0001';
-    }
-  });
+  const estaAutenticado = Boolean(usuarioActual);
+  const perfilCompletado = Boolean(usuarioActual?.perfilCompletado);
+  const usuarioEmail = usuarioActual?.email || '';
+  const rolActivo: 'COACH' | 'ALUMNO' = usuarioActual?.rol || 'ALUMNO';
 
   const [atletas, setAtletas] = useState<Atleta[]>([
     ATLETA_FEMENINA_DEMO,
@@ -171,47 +182,105 @@ export const TrainingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setClubesBase((prev) => (prev.includes(limpio) ? prev : [...prev, limpio]));
   };
 
-  const iniciarSesion = (rol: 'COACH' | 'ALUMNO', email?: string, atletaId?: string) => {
-    setRolActivo(rol);
-    if (email) setUsuarioEmail(email);
+  const aplicarSesionAutenticada = useCallback((payload: AuthSessionPayload) => {
+    limpiarClavesAuthLegadas();
+    setUsuarioActual(payload.user);
+    setPerfilCoach(payload.coach || null);
 
-    let idAtletaSesion = atletaId;
-    if (!idAtletaSesion && rol === 'ALUMNO' && email) {
-      const emailLower = email.toLowerCase();
-      const encontrado = atletas.find(
-        (a) =>
-          emailLower.includes(a.nombreCompleto.split(' ')[0].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')) ||
-          emailLower.includes(a.identificadorAtleta.toLowerCase())
-      );
-      if (encontrado) {
-        idAtletaSesion = encontrado.identificadorAtleta;
-      }
+    if (payload.user.rol === 'ALUMNO') {
+      setAtletas((prev) => {
+        const { atletasActualizados, atletaId } = sincronizarAtletaDeSesion(
+          prev,
+          payload.user,
+          payload.atleta
+        );
+        setAtletaSeleccionadoId(atletaId);
+        return atletasActualizados;
+      });
     }
+  }, []);
 
-    if (idAtletaSesion) {
-      setAtletaSeleccionadoId(idAtletaSesion);
+  // Hidratar sesión real verificada por servidor al cargar la aplicación
+  useEffect(() => {
+    let cancelado = false;
+    limpiarClavesAuthLegadas();
+
+    api
+      .getMe()
+      .then((res) => {
+        if (cancelado) return;
+        if (res.data?.user) {
+          aplicarSesionAutenticada(res.data);
+        } else {
+          setUsuarioActual(null);
+          setPerfilCoach(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelado) setVerificandoSesion(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [aplicarSesionAutenticada]);
+
+  const iniciarSesionConCredenciales = async (
+    email: string,
+    password: string
+  ): Promise<AuthActionResult> => {
+    const res = await api.login(email.trim(), password);
+    if (res.error || !res.data?.user) {
+      return { ok: false, error: res.error || 'No se pudo iniciar sesión.' };
     }
-
-    setEstaAutenticado(true);
-    try {
-      localStorage.setItem('neyen_auth_session', 'true');
-      localStorage.setItem('neyen_auth_role', rol);
-      if (email) localStorage.setItem('neyen_auth_email', email);
-      if (idAtletaSesion) localStorage.setItem('neyen_auth_athlete_id', idAtletaSesion);
-    } catch {}
-
-    // Sincronizar sesión segura con Cloudflare D1
-    api.demoLogin(rol).catch(console.warn);
+    aplicarSesionAutenticada(res.data);
+    return { ok: true };
   };
 
-  const cerrarSesion = () => {
-    setEstaAutenticado(false);
-    try {
-      localStorage.removeItem('neyen_auth_session');
-    } catch {}
+  const registrarCuenta = async (datos: {
+    nombre: string;
+    email: string;
+    password: string;
+    rol: 'COACH' | 'ALUMNO';
+    codigoInvitacion?: string;
+  }): Promise<AuthActionResult> => {
+    const res = await api.register(datos);
+    if (res.error || !res.data?.user) {
+      return { ok: false, error: res.error || 'No se pudo crear la cuenta.' };
+    }
+    aplicarSesionAutenticada(res.data);
+    return { ok: true };
+  };
 
-    // Invalidar sesión segura en backend
-    api.logout().catch(console.warn);
+  const iniciarSesionConGoogle = async (
+    idToken: string,
+    rolDeseado?: 'COACH' | 'ALUMNO',
+    codigoInvitacion?: string
+  ): Promise<AuthActionResult> => {
+    const res = await api.loginWithGoogle(idToken, rolDeseado, codigoInvitacion);
+    if (res.error || !res.data?.user) {
+      return { ok: false, error: res.error || 'No se pudo verificar tu cuenta de Google.' };
+    }
+    aplicarSesionAutenticada(res.data);
+    return { ok: true };
+  };
+
+  const cambiarContrasena = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<AuthActionResult> => {
+    const res = await api.changePassword(currentPassword, newPassword);
+    if (res.error || !res.data?.success) {
+      return { ok: false, error: res.error || 'No se pudo actualizar la contraseña.' };
+    }
+    return { ok: true };
+  };
+
+  const cerrarSesion = async (): Promise<void> => {
+    await api.logout().catch(() => {});
+    limpiarClavesAuthLegadas();
+    setUsuarioActual(null);
+    setPerfilCoach(null);
   };
   const [ejercicios, setEjercicios] = useState<Ejercicio[]>(BANCO_EJERCICIOS_INICIAL);
   const [categorias, setCategorias] = useState<CategoriaEjercicio[]>(CATEGORIAS_INICIALES);
@@ -367,42 +436,87 @@ export const TrainingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const atletaActual = atletas.find((a) => a.identificadorAtleta === atletaSeleccionadoId) || atletas[0];
 
-  const agregarAtleta = (nuevo: Atleta) => {
-    setAtletas((prev) => [nuevo, ...prev]);
+  const agregarAtleta = async (
+    nuevo: Atleta,
+    opciones?: CrearAtletaOpciones
+  ): Promise<CrearAtletaResult> => {
+    const emailFinal =
+      opciones?.email?.trim().toLowerCase() ||
+      `${nuevo.identificadorAtleta.toLowerCase()}@neyima.com`;
 
-    api
-      .createAthlete({
-        nombre: nuevo.nombreCompleto,
-        email: `${nuevo.identificadorAtleta.toLowerCase()}@neyima.com`,
-        deporte: nuevo.deportePracticado,
-        genero: nuevo.generoAtleta,
-        pesoKg: nuevo.pesoCorporalKilogramos,
-        alturaCm: nuevo.alturaCentimetros,
-      })
-      .catch(() => {});
+    const res = await api.createAthlete({
+      nombre: nuevo.nombreCompleto,
+      email: emailFinal,
+      passwordInicial: opciones?.passwordInicial,
+      deporte: nuevo.deportePracticado,
+      genero: nuevo.generoAtleta,
+      club: nuevo.identificadorEquipoPerteneciente,
+      nivel: nuevo.nivelRendimientoDeportivo,
+      pesoKg: nuevo.pesoCorporalKilogramos,
+      alturaCm: nuevo.alturaCentimetros,
+      fum: nuevo.datosCicloMenstrual?.fechaUltimaMenstruacion,
+      duracionCiclo: nuevo.datosCicloMenstrual?.duracionPromedioCicloDias,
+    });
+
+    if (res.error || !res.data?.success) {
+      return {
+        ok: false,
+        error: res.error || 'No se pudo registrar el atleta en el servidor.',
+      };
+    }
+
+    const atletaConIdBackend: Atleta = {
+      ...nuevo,
+      identificadorAtleta: res.data.atleta.id || nuevo.identificadorAtleta,
+    };
+    setAtletas((prev) => [atletaConIdBackend, ...prev]);
+
+    return {
+      ok: true,
+      passwordInicial: res.data.passwordInicial,
+      passwordGeneradaAutomaticamente: res.data.passwordGeneradaAutomaticamente,
+    };
   };
 
-  const completarPerfil = (datosPerfil: Partial<Atleta>) => {
-    setPerfilCompletado(true);
-    try {
-      localStorage.setItem('neyen_profile_completed', 'true');
-    } catch {}
-    if (Object.keys(datosPerfil).length > 0) {
+  const completarPerfil = async (
+    datosPerfil: Partial<Atleta>,
+    datosBackend?: Record<string, unknown>
+  ): Promise<AuthActionResult> => {
+    const payloadBackend: Record<string, unknown> = {
+      nombre: datosPerfil.nombreCompleto || usuarioActual?.nombre,
+      genero: datosPerfil.generoAtleta,
+      fechaNacimiento: datosPerfil.fechaNacimiento,
+      deporte: datosPerfil.deportePracticado,
+      posicion: datosPerfil.posicionEnElCampoDeJuego,
+      club: datosPerfil.identificadorEquipoPerteneciente,
+      diasSemana: datosPerfil.diasDisponiblesParaEntrenarPorSemana,
+      pesoKg: datosPerfil.pesoCorporalKilogramos,
+      alturaCm: datosPerfil.alturaCentimetros,
+      monitorearCiclo: Boolean(datosPerfil.datosCicloMenstrual?.activo),
+      fum: datosPerfil.datosCicloMenstrual?.fechaUltimaMenstruacion,
+      duracionCiclo: datosPerfil.datosCicloMenstrual?.duracionPromedioCicloDias,
+      compartirCiclo: datosPerfil.datosCicloMenstrual?.compartirCicloConCoach,
+      ...datosBackend,
+    };
+
+    const res = await api.submitOnboarding(payloadBackend);
+    if (res.error || !res.data?.user) {
+      return { ok: false, error: res.error || 'No se pudo guardar tu perfil.' };
+    }
+
+    aplicarSesionAutenticada(res.data);
+
+    if (rolActivo === 'ALUMNO' && Object.keys(datosPerfil).length > 0) {
       setAtletas((prev) =>
         prev.map((a) =>
-          a.identificadorAtleta === atletaSeleccionadoId ? { ...a, ...datosPerfil } : a
+          a.identificadorAtleta === atletaSeleccionadoId || a.identificadorAtleta === res.data?.user.id
+            ? { ...a, ...datosPerfil }
+            : a
         )
       );
-      api
-        .submitOnboarding({
-          genero: datosPerfil.generoAtleta,
-          deporte: datosPerfil.deportePracticado,
-          posicion: datosPerfil.posicionEnElCampoDeJuego,
-          pesoKg: datosPerfil.pesoCorporalKilogramos,
-          alturaCm: datosPerfil.alturaCentimetros,
-        })
-        .catch(() => {});
     }
+
+    return { ok: true };
   };
 
   const agregarEjercicio = (nuevo: Ejercicio) => {
@@ -629,13 +743,18 @@ export const TrainingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <TrainingContext.Provider
       value={{
         estaAutenticado,
+        verificandoSesion,
         perfilCompletado,
+        usuarioActual,
+        perfilCoach,
         usuarioEmail,
-        iniciarSesion,
+        rolActivo,
+        iniciarSesionConCredenciales,
+        registrarCuenta,
+        iniciarSesionConGoogle,
+        cambiarContrasena,
         completarPerfil,
         cerrarSesion,
-        rolActivo,
-        setRolActivo,
         atletaSeleccionadoId,
         setAtletaSeleccionadoId,
         atletaActual,

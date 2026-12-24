@@ -1,11 +1,13 @@
 // =====================================================================
 // NEYIMA ATHLETIC - ONBOARDING Y PERSONALIZACIÓN DE PERFIL
-// CONECTA CON GOOGLE OAUTH Y CONFIGURA EL ROL (COACH / ALUMNO)
+// Respeta estrictamente el rol (COACH / ALUMNO) de la sesión autenticada
 // =====================================================================
 
 import React, { useState } from 'react';
 import { useTraining } from '../../context/TrainingContext';
 import { NeyimaLogo } from '../ui/NeyimaLogo';
+import { Button } from '../ui/Button';
+import { AlertBanner } from '../ui/AlertBanner';
 import { IconInterface } from '../ui/icons/IconInterface';
 import { IconDiscipline, type DisciplineName } from '../ui/icons/IconDiscipline';
 
@@ -13,62 +15,106 @@ interface OnboardingProps {
   onFinalizado?: () => void;
 }
 
-export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
-  const { rolActivo, setRolActivo, completarPerfil, atletaActual, usuarioEmail } = useTraining();
+const DISCIPLINA_LABELS: Record<DisciplineName, string> = {
+  running: 'Running',
+  fuerza: 'Fuerza',
+  natacion: 'Natación',
+  equipo: 'Básquetbol',
+};
 
-  const [rolSeleccionado, setRolSeleccionado] = useState<'COACH' | 'ALUMNO'>(rolActivo);
-  
-  // Datos comunes
-  const [nombre, setNombre] = useState(atletaActual?.nombreCompleto || 'Sofía Rodríguez');
-  
+export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
+  const {
+    rolActivo,
+    completarPerfil,
+    usuarioActual,
+    perfilCoach,
+    atletaActual,
+    usuarioEmail,
+    cerrarSesion,
+  } = useTraining();
+
+  const [nombre, setNombre] = useState(usuarioActual?.nombre || atletaActual?.nombreCompleto || '');
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   // Datos de Alumno
   const [deporte, setDeporte] = useState<DisciplineName>('equipo');
-  const [posicion, setPosicion] = useState('Alera titular');
+  const [club, setClub] = useState('');
+  const [posicion, setPosicion] = useState('');
   const [genero, setGenero] = useState<'F' | 'M' | 'OTRO'>('F');
-  const [fechaNacimiento, setFechaNacimiento] = useState('2004-03-15');
-  const [peso, setPeso] = useState(68.5);
-  const [altura, setAltura] = useState(178);
+  const [fechaNacimiento, setFechaNacimiento] = useState('2002-03-15');
+  const [peso, setPeso] = useState(68);
+  const [altura, setAltura] = useState(175);
   const [diasEntreno, setDiasEntreno] = useState(4);
-  const [codigoCoach, setCodigoCoach] = useState('COACH-NEYIMA-77');
-  
+  const [codigoCoach, setCodigoCoach] = useState('');
+
   // Ciclo Menstrual (opcional si F)
   const [monitorearCiclo, setMonitorearCiclo] = useState(true);
-  const [fum, setFum] = useState('2026-09-01');
+  const [fum, setFum] = useState(
+    () => new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+  );
   const [duracionCiclo, setDuracionCiclo] = useState(28);
   const [compartirCiclo, setCompartirCiclo] = useState(true);
 
   // Datos de Coach
-  const [institucion, setInstitucion] = useState('Club Deportivo');
-  const [especialidad, setEspecialidad] = useState('Preparación Física y Fuerza');
+  const [institucion, setInstitucion] = useState(perfilCoach?.institucion || '');
+  const [especialidad, setEspecialidad] = useState(
+    perfilCoach?.especialidad || 'Preparación Física y Fuerza'
+  );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRolActivo(rolSeleccionado);
+    setError(null);
 
-    if (rolSeleccionado === 'ALUMNO') {
-      completarPerfil({
-        nombreCompleto: nombre,
-        deportePracticado: deporte === 'equipo' ? 'Básquetbol' : deporte.toUpperCase(),
-        posicionEnElCampoDeJuego: posicion,
-        generoAtleta: genero,
-        fechaNacimiento,
-        pesoCorporalKilogramos: Number(peso),
-        alturaCentimetros: Number(altura),
-        diasDisponiblesParaEntrenarPorSemana: Number(diasEntreno),
-        datosCicloMenstrual: genero === 'F' && monitorearCiclo ? {
-          activo: true,
-          fechaUltimaMenstruacion: fum,
-          duracionPromedioCicloDias: Number(duracionCiclo),
-          duracionPromedioMenstruacionDias: 5,
-          enRetrasoMenstrual: false,
-          compartirCicloConCoach: compartirCiclo,
-          aplicarAjusteHormonalAutomatico: true,
-        } : undefined,
-      });
-    } else {
-      completarPerfil({
-        nombreCompleto: nombre,
-      });
+    if (nombre.trim().length < 3) {
+      setError('Ingresá tu nombre y apellido completo (mínimo 3 caracteres).');
+      return;
+    }
+
+    setGuardando(true);
+    const res =
+      rolActivo === 'ALUMNO'
+        ? await completarPerfil(
+            {
+              nombreCompleto: nombre.trim(),
+              deportePracticado: DISCIPLINA_LABELS[deporte],
+              posicionEnElCampoDeJuego: posicion.trim() || 'Atleta activo',
+              identificadorEquipoPerteneciente: club.trim() || undefined,
+              generoAtleta: genero,
+              fechaNacimiento,
+              pesoCorporalKilogramos: Number(peso),
+              alturaCentimetros: Number(altura),
+              diasDisponiblesParaEntrenarPorSemana: Number(diasEntreno),
+              datosCicloMenstrual:
+                genero === 'F' && monitorearCiclo
+                  ? {
+                      activo: true,
+                      fechaUltimaMenstruacion: fum,
+                      duracionPromedioCicloDias: Number(duracionCiclo),
+                      duracionPromedioMenstruacionDias: 5,
+                      enRetrasoMenstrual: false,
+                      compartirCicloConCoach: compartirCiclo,
+                      aplicarAjusteHormonalAutomatico: true,
+                    }
+                  : undefined,
+            },
+            {
+              codigoCoach: codigoCoach.trim() || undefined,
+            }
+          )
+        : await completarPerfil(
+            { nombreCompleto: nombre.trim() },
+            {
+              institucion: institucion.trim() || undefined,
+              especialidad: especialidad.trim() || undefined,
+            }
+          );
+
+    setGuardando(false);
+
+    if (!res.ok) {
+      setError(res.error || 'No pudimos guardar tu perfil. Intentá de nuevo.');
+      return;
     }
 
     if (onFinalizado) {
@@ -77,122 +123,113 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--txt)] flex flex-col justify-center items-center py-12 px-4 sm:px-6">
+    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--txt)] flex flex-col justify-center items-center py-10 px-4 sm:px-6 safe-area-pt">
       <div className="w-full max-w-xl bg-[var(--surf)] border border-[var(--bord)] rounded-3xl p-6 sm:p-8 shadow-sm">
         {/* Encabezado */}
         <div className="flex flex-col items-center text-center mb-6">
-          <NeyimaLogo size="md" variant="lockup" roleTag={rolSeleccionado} />
+          <NeyimaLogo size="md" variant="emblema" roleTag={rolActivo} />
           <h1 className="text-2xl sm:text-3xl font-extrabold mt-4 tracking-tight">
             Completá tu perfil
           </h1>
-          <p className="text-xs sm:text-sm text-[var(--mut)] mt-1">
-            Conectado como <b className="text-[var(--txt)]">{usuarioEmail}</b>
+          <p className="text-sm text-[var(--mut)] mt-1">
+            Sesión autenticada como <strong className="text-[var(--txt)]">{usuarioEmail}</strong>
           </p>
         </div>
 
-        {/* Selector de Rol */}
-        <div className="grid grid-cols-2 gap-3 mb-6">
-          <button
-            type="button"
-            onClick={() => setRolSeleccionado('ALUMNO')}
-            className={`flex flex-col items-center justify-center p-3.5 rounded-2xl border-2 transition-all cursor-pointer ${
-              rolSeleccionado === 'ALUMNO'
-                ? 'border-[var(--navbg)] bg-[var(--bg)] text-[var(--txt)] font-bold shadow-xs'
-                : 'border-[var(--bord)] bg-transparent text-[var(--mut)] opacity-70 hover:opacity-100'
-            }`}
-          >
-            <IconInterface name="users" size={24} strokeWidth={2.2} />
-            <span className="text-sm font-bold mt-1.5">Soy Atleta</span>
-            <span className="text-xs text-[var(--mut)]">Entreno y registro mis cargas</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setRolSeleccionado('COACH')}
-            className={`flex flex-col items-center justify-center p-3.5 rounded-2xl border-2 transition-all cursor-pointer ${
-              rolSeleccionado === 'COACH'
-                ? 'border-[var(--navbg)] bg-[var(--bg)] text-[var(--txt)] font-bold shadow-xs'
-                : 'border-[var(--bord)] bg-transparent text-[var(--mut)] opacity-70 hover:opacity-100'
-            }`}
-          >
-            <IconInterface name="users" size={24} strokeWidth={2.2} />
-            <span className="text-sm font-bold mt-1.5">Soy Coach</span>
-            <span className="text-xs text-[var(--mut)]">Planifico y monitoreo atletas</span>
-          </button>
-        </div>
+        {error && (
+          <div className="mb-4">
+            <AlertBanner status="bad" message={error} onClose={() => setError(null)} />
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Nombre completo */}
           <div>
-            <label htmlFor="onb-nombre" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
-              Nombre Completo
+            <label
+              htmlFor="onb-nombre"
+              className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+            >
+              Nombre y apellido
             </label>
             <input
               id="onb-nombre"
               type="text"
               required
+              disabled={guardando}
               value={nombre}
               onChange={(e) => setNombre(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] font-medium text-sm focus:border-[var(--link)] outline-hidden"
+              className="w-full h-12 px-3.5 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] font-medium text-sm focus:border-[var(--focus)] focus:outline-none"
             />
           </div>
 
-          {/* Formulario específico según rol */}
-          {rolSeleccionado === 'COACH' ? (
-            <div className="space-y-3 pt-2 border-t border-[var(--bord)]">
+          {rolActivo === 'COACH' ? (
+            <div className="space-y-3.5 pt-3 border-t border-[var(--bord)]">
               <div>
-                <label htmlFor="onb-inst" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
-                  Institución o Club
+                <label
+                  htmlFor="onb-inst"
+                  className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                >
+                  Institución o club
                 </label>
                 <input
                   id="onb-inst"
                   type="text"
+                  disabled={guardando}
                   value={institucion}
                   onChange={(e) => setInstitucion(e.target.value)}
-                  placeholder="Ej. Club Atlético, Gimnasio Alto Rendimiento..."
-                  className="w-full h-11 px-3.5 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] font-medium text-sm focus:border-[var(--link)] outline-hidden"
+                  placeholder="Ej. Club Atlético, Centro de Alto Rendimiento..."
+                  className="w-full h-12 px-3.5 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] font-medium text-sm focus:border-[var(--focus)] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label htmlFor="onb-esp" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
+                <label
+                  htmlFor="onb-esp"
+                  className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                >
                   Especialidad deportiva
                 </label>
                 <input
                   id="onb-esp"
                   type="text"
+                  disabled={guardando}
                   value={especialidad}
                   onChange={(e) => setEspecialidad(e.target.value)}
                   placeholder="Ej. Fuerza y Potencia, Deportes de Equipo..."
-                  className="w-full h-11 px-3.5 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] font-medium text-sm focus:border-[var(--link)] outline-hidden"
+                  className="w-full h-12 px-3.5 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] font-medium text-sm focus:border-[var(--focus)] focus:outline-none"
                 />
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-[var(--bg)] border border-[var(--bord)]">
-                <span className="text-xs font-bold uppercase tracking-wider text-[var(--mut)]">Tu código de invitación</span>
-                <p className="text-sm font-extrabold text-[var(--txt)] mt-0.5 tracking-wider">COACH-NEYIMA-77</p>
-                <p className="text-xs text-[var(--mut)] mt-1">
-                  Compartí este código con tus atletas para que se vinculen a tu panel.
-                </p>
-              </div>
+              {perfilCoach?.codigoInvitacion && (
+                <div className="p-4 rounded-2xl bg-[var(--bg)] border border-[var(--bord)]">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[var(--mut)]">
+                    Tu código de invitación para atletas
+                  </span>
+                  <p className="text-base font-extrabold font-mono text-[var(--txt)] mt-1 tracking-wider">
+                    {perfilCoach.codigoInvitacion}
+                  </p>
+                  <p className="text-xs text-[var(--mut)] mt-1">
+                    Compartí este código con tus atletas cuando se registren para vincularlos a tu panel.
+                  </p>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="space-y-3 pt-2 border-t border-[var(--bord)]">
-              {/* Disciplina */}
+            <div className="space-y-3.5 pt-3 border-t border-[var(--bord)]">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1.5">
-                  Disciplina Principal
-                </label>
+                <span className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1.5">
+                  Disciplina principal
+                </span>
                 <div className="grid grid-cols-4 gap-2">
                   {(['running', 'fuerza', 'natacion', 'equipo'] as DisciplineName[]).map((disc) => (
                     <button
                       key={disc}
                       type="button"
                       onClick={() => setDeporte(disc)}
-                      className={`flex flex-col items-center justify-center py-2.5 px-1 rounded-xl border-2 transition-all cursor-pointer ${
+                      className={`flex flex-col items-center justify-center py-2.5 px-1 rounded-xl border-2 transition cursor-pointer ${
                         deporte === disc
-                          ? 'border-[var(--navbg)] bg-[var(--bg)] font-bold text-[var(--txt)] shadow-2xs'
-                          : 'border-[var(--bord)] bg-transparent text-[var(--mut)] opacity-70 hover:opacity-100'
+                          ? 'border-[var(--navbg)] bg-[var(--bg)] font-bold text-[var(--txt)]'
+                          : 'border-[var(--bord)] bg-transparent text-[var(--mut)] hover:text-[var(--txt)]'
                       }`}
                     >
                       <IconDiscipline discipline={disc} size={22} />
@@ -202,31 +239,54 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
                 </div>
               </div>
 
-              {/* Posición, Género y Fecha Nacimiento */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="onb-pos" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
-                    Posición
+                  <label
+                    htmlFor="onb-club"
+                    className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                  >
+                    Club / Modalidad (opcional)
+                  </label>
+                  <input
+                    id="onb-club"
+                    type="text"
+                    value={club}
+                    onChange={(e) => setClub(e.target.value)}
+                    placeholder="Dejá vacío si es 1 a 1"
+                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:border-[var(--focus)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="onb-pos"
+                    className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                  >
+                    Posición / Prueba
                   </label>
                   <input
                     id="onb-pos"
                     type="text"
                     value={posicion}
                     onChange={(e) => setPosicion(e.target.value)}
-                    placeholder="Ej. Alera, 5K..."
-                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:border-[var(--link)] outline-hidden"
+                    placeholder="Ej. Alera, 5K, Mediocampista"
+                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:border-[var(--focus)] focus:outline-none"
                   />
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="onb-gen" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
-                    Género
+                  <label
+                    htmlFor="onb-gen"
+                    className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                  >
+                    Sexo biológico
                   </label>
                   <select
                     id="onb-gen"
                     value={genero}
                     onChange={(e) => setGenero(e.target.value as 'F' | 'M' | 'OTRO')}
-                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:border-[var(--link)] outline-hidden"
+                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:border-[var(--focus)] focus:outline-none"
                   >
                     <option value="F">Femenino</option>
                     <option value="M">Masculino</option>
@@ -235,23 +295,28 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
                 </div>
 
                 <div>
-                  <label htmlFor="onb-fn" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
-                    F. Nacimiento
+                  <label
+                    htmlFor="onb-fn"
+                    className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                  >
+                    Fecha de nacimiento
                   </label>
                   <input
                     id="onb-fn"
                     type="date"
                     value={fechaNacimiento}
                     onChange={(e) => setFechaNacimiento(e.target.value)}
-                    className="w-full h-11 px-2.5 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] text-xs focus:border-[var(--link)] outline-hidden"
+                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:border-[var(--focus)] focus:outline-none"
                   />
                 </div>
               </div>
 
-              {/* Peso, Altura, Días */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label htmlFor="onb-peso" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
+                  <label
+                    htmlFor="onb-peso"
+                    className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                  >
                     Peso (kg)
                   </label>
                   <input
@@ -260,11 +325,14 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
                     step="0.5"
                     value={peso}
                     onChange={(e) => setPeso(Number(e.target.value))}
-                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] text-sm outline-hidden"
+                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label htmlFor="onb-alt" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
+                  <label
+                    htmlFor="onb-alt"
+                    className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                  >
                     Altura (cm)
                   </label>
                   <input
@@ -272,11 +340,14 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
                     type="number"
                     value={altura}
                     onChange={(e) => setAltura(Number(e.target.value))}
-                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] text-sm outline-hidden"
+                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label htmlFor="onb-dias" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
+                  <label
+                    htmlFor="onb-dias"
+                    className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                  >
                     Días / sem
                   </label>
                   <input
@@ -286,44 +357,50 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
                     max="7"
                     value={diasEntreno}
                     onChange={(e) => setDiasEntreno(Number(e.target.value))}
-                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] text-sm outline-hidden"
+                    className="w-full h-11 px-3 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm focus:outline-none"
                   />
                 </div>
               </div>
 
-              {/* Código Coach */}
               <div>
-                <label htmlFor="onb-coachcode" className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1">
-                  Código de Vinculación con tu Coach
+                <label
+                  htmlFor="onb-coachcode"
+                  className="block text-xs font-bold uppercase tracking-wider text-[var(--mut)] mb-1"
+                >
+                  Código de vinculación con tu coach (opcional)
                 </label>
                 <input
                   id="onb-coachcode"
                   type="text"
                   value={codigoCoach}
-                  onChange={(e) => setCodigoCoach(e.target.value)}
+                  onChange={(e) => setCodigoCoach(e.target.value.toUpperCase())}
                   placeholder="Ej. COACH-NEYIMA-77"
-                  className="w-full h-11 px-3.5 rounded-xl border-2 border-[var(--bord)] bg-[var(--bg)] text-[var(--txt)] text-sm outline-hidden"
+                  className="w-full h-11 px-3.5 rounded-xl border-2 border-[var(--field)] bg-[var(--bg)] text-[var(--txt)] text-sm font-mono focus:outline-none"
                 />
               </div>
 
-              {/* Sección Privada de Ciclo Menstrual si Femenino */}
               {genero === 'F' && (
                 <div className="p-3.5 rounded-2xl bg-[var(--bg)] border border-[var(--bord)] space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <div>
-                      <span className="text-xs font-bold text-[var(--txt)]">Monitoreo Fisiológico del Ciclo</span>
-                      <p className="text-xs text-[var(--mut)]">Ajuste automático de cargas (-7.5% en fase lútea)</p>
+                      <span className="text-xs font-bold text-[var(--txt)]">
+                        Monitoreo fisiológico del ciclo
+                      </span>
+                      <p className="text-xs text-[var(--mut)]">
+                        Ajuste automático de cargas (−7,5 % en fase lútea)
+                      </p>
                     </div>
                     <input
                       type="checkbox"
                       checked={monitorearCiclo}
                       onChange={(e) => setMonitorearCiclo(e.target.checked)}
-                      className="h-4 w-4 rounded accent-[var(--navbg)] cursor-pointer"
+                      aria-label="Activar monitoreo fisiológico del ciclo"
+                      className="h-5 w-5 rounded accent-[var(--navbg)] cursor-pointer"
                     />
                   </div>
 
                   {monitorearCiclo && (
-                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--bord)]">
+                    <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-[var(--bord)]">
                       <div>
                         <label htmlFor="onb-fum" className="block text-xs font-bold text-[var(--mut)] mb-1">
                           Última menstruación
@@ -333,7 +410,7 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
                           type="date"
                           value={fum}
                           onChange={(e) => setFum(e.target.value)}
-                          className="w-full h-9 px-2 rounded-lg border border-[var(--bord)] bg-[var(--surf)] text-xs text-[var(--txt)]"
+                          className="w-full h-10 px-2.5 rounded-lg border border-[var(--bord)] bg-[var(--surf)] text-xs text-[var(--txt)]"
                         />
                       </div>
                       <div>
@@ -343,18 +420,23 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
                         <input
                           id="onb-dur"
                           type="number"
+                          min={21}
+                          max={38}
                           value={duracionCiclo}
                           onChange={(e) => setDuracionCiclo(Number(e.target.value))}
-                          className="w-full h-9 px-2 rounded-lg border border-[var(--bord)] bg-[var(--surf)] text-xs text-[var(--txt)]"
+                          className="w-full h-10 px-2.5 rounded-lg border border-[var(--bord)] bg-[var(--surf)] text-xs text-[var(--txt)]"
                         />
                       </div>
                       <div className="col-span-2 pt-1 flex items-center justify-between">
-                        <span className="text-xs text-[var(--mut)] font-bold">Compartir con mi entrenador</span>
+                        <span className="text-xs text-[var(--mut)] font-bold">
+                          Compartir resumen con mi entrenador
+                        </span>
                         <input
                           type="checkbox"
                           checked={compartirCiclo}
                           onChange={(e) => setCompartirCiclo(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded accent-[var(--navbg)] cursor-pointer"
+                          aria-label="Compartir ciclo con mi entrenador"
+                          className="h-4 w-4 rounded accent-[var(--navbg)] cursor-pointer"
                         />
                       </div>
                     </div>
@@ -364,14 +446,27 @@ export const OnboardingView: React.FC<OnboardingProps> = ({ onFinalizado }) => {
             </div>
           )}
 
-          {/* Botón de Enviar */}
-          <button
-            type="submit"
-            className="w-full min-h-[48px] mt-6 rounded-xl border-0 bg-[var(--navbg)] text-[var(--navon)] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 hover:opacity-95 transition cursor-pointer"
-          >
-            <IconInterface name="check" size={18} strokeWidth={2.5} />
-            <span>Completar perfil y comenzar</span>
-          </button>
+          <div className="pt-2 space-y-2.5">
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              fullWidth
+              disabled={guardando}
+              aria-busy={guardando}
+              icon={<IconInterface name="check" size={18} strokeWidth={2.4} />}
+            >
+              {guardando ? 'Guardando perfil...' : 'Completar perfil y comenzar'}
+            </Button>
+
+            <button
+              type="button"
+              onClick={() => void cerrarSesion()}
+              className="w-full py-2 text-xs font-bold text-[var(--mut)] hover:text-[var(--txt)] transition cursor-pointer"
+            >
+              Cerrar sesión y volver al acceso
+            </button>
+          </div>
         </form>
       </div>
     </div>
